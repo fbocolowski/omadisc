@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "id": "fbocolowski.omarchy-disc",
+  "name": "Omarchy Disc",
+  "version": "1.0.0",
+  "author": "fbocolowski",
+  "license": "MIT",
+  "description": "Audio CD player, optical drive controls, MusicBrainz track lookup, and one-click FLAC ripping for the Omarchy bar.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "plugin/Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Omarchy Disc",
+    "description": "Play audio CDs, browse data discs, eject trays, and rip audio CDs to FLAC.",
+    "category": "Media",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "visibility": "drive",
+      "musicbrainzLookup": true,
+      "ripDir": ""
+    },
+    "schema": [
+      {
+        "key": "visibility",
+        "type": "enum",
+        "label": "Bar visibility",
+        "description": "Show always, only while an optical drive is connected, or only when a disc is inserted.",
+        "options": [
+          "always",
+          "drive",
+          "media"
+        ],
+        "defaultValue": "drive"
+      },
+      {
+        "key": "musicbrainzLookup",
+        "type": "boolean",
+        "label": "MusicBrainz track lookup",
+        "description": "Look up album, artist, and track titles over HTTPS from the disc's TOC.",
+        "defaultValue": true
+      },
+      {
+        "key": "ripDir",
+        "type": "path",
+        "label": "FLAC rip folder",
+        "description": "Leave blank to save ripped albums under ~/Music/rips.",
+        "defaultValue": ""
+      }
+    ]
+  }
+}

@@ -1,0 +1,316 @@
+#!/usr/bin/env python3
+"""Backend tests for Omarchy Disc: TOC, DiscID, MusicBrainz, mpv IPC, and rip lifecycle."""
+import base64
+import hashlib
+import importlib.util
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+import wave
+
+BACKEND_PATH = Path(__file__).resolve().parent.parent / "plugin" / "disc_backend.py"
+spec = importlib.util.spec_from_file_location("disc_backend", BACKEND_PATH)
+backend = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(backend)
+
+
+class DiscBackendTests(unittest.TestCase):
+    def test_toc_offsets_durations_data_track_and_disc_id(self):
+        def fake_ioctl(fd, code, buf):
+            if code == 0x5305:
+                buf[:] = bytes([1, 3])
+            else:
+                lba = {1: 0, 2: 1500, 3: 3750, 0xAA: 6750}[buf[0]]
+                if buf[0] == 3:
+                    buf[1] = 0x40  # data track
+                struct.pack_into("=i", buf, 4, lba)
+
+        with patch.object(backend.fcntl, "ioctl", side_effect=fake_ioctl):
+            tracks, disc_id = backend.read_toc(10)
+
+        self.assertEqual([t["start"] for t in tracks], [0.0, 20.0, 50.0])
+        self.assertEqual([t["duration"] for t in tracks], [20.0, 30.0, 40.0])
+        self.assertEqual([t["audio"] for t in tracks], [True, True, False])
+        # Track 3 is trailing data at LBA 3750; with 150 lead-in - 11400 gap it's negative -> empty disc_id
+        self.assertEqual(disc_id, "")
+
+    def test_musicbrainz_disc_id_standard_audio_cd(self):
+        # Standard 2-track audio CD: track 1 at LBA 0, track 2 at LBA 15000, lead-out at 30000.
+        tracks = [
+            {"number": 1, "lba": 0, "audio": True},
+            {"number": 2, "lba": 15000, "audio": True},
+        ]
+        leadout = 30000
+        actual = backend.compute_musicbrainz_disc_id(tracks, leadout)
+
+        offsets = [30150, 150, 15150]
+        raw = "0102" + "".join(f"{o:08X}" for o in offsets) + "00000000" * 97
+        expected = (
+            base64.b64encode(hashlib.sha1(raw.encode("ascii")).digest())
+            .decode("ascii")
+            .replace("+", ".")
+            .replace("/", "_")
+            .replace("=", "-")
+        )
+        self.assertEqual(actual, expected)
+
+    def test_musicbrainz_payload_parsing_and_metadata_apply(self):
+        payload = {
+            "releases": [
+                {
+                    "id": "11111111-1111-1111-1111-111111111111",
+                    "title": "No Cover Edition",
+                    "cover-art-archive": {"front": False},
+                    "media": [{"tracks": [{"title": "Wrong"}]}],
+                },
+                {
+                    "id": "751218ff-0af7-4407-938e-746203a04a2d",
+                    "title": "Discovery\nExtra",
+                    "cover-art-archive": {"front": True},
+                    "artist-credit": [
+                        {"name": "Daft Punk", "joinphrase": " & "},
+                        {"artist": {"name": "Guests"}},
+                    ],
+                    "media": [
+                        {"discs": [{"id": "other-disc"}], "tracks": [{"title": "Wrong disc"}]},
+                        {
+                            "discs": [{"id": "target-disc"}],
+                            "tracks": [
+                                {"title": "One More Time"},
+                                {"title": "Aerodynamic"},
+                            ],
+                        },
+                    ],
+                },
+            ]
+        }
+        parsed = backend.parse_musicbrainz_payload(payload, expected_tracks=2, disc_id="target-disc")
+        self.assertEqual(parsed["releaseId"], "751218ff-0af7-4407-938e-746203a04a2d")
+        self.assertTrue(parsed["hasCover"])
+        self.assertEqual(parsed["album"], "Discovery Extra")
+        self.assertEqual(parsed["artist"], "Daft Punk & Guests")
+        self.assertEqual(parsed["titles"], ["One More Time", "Aerodynamic"])
+
+        parsed["coverPath"] = "/tmp/fake-cover.jpg"
+        state = {
+            "title": "Audio CD",
+            "artist": "",
+            "coverPath": "",
+            "tracks": [
+                {"number": 1, "title": "Track 01", "audio": True},
+                {"number": 2, "title": "Track 02", "audio": True},
+                {"number": 3, "title": "Track 03", "audio": False},
+            ],
+        }
+        enriched = backend.apply_musicbrainz_metadata(state, parsed)
+        self.assertEqual(enriched["title"], "Discovery Extra")
+        self.assertEqual(enriched["artist"], "Daft Punk & Guests")
+        self.assertEqual(enriched["coverPath"], "/tmp/fake-cover.jpg")
+        self.assertEqual([t["title"] for t in enriched["tracks"]], ["One More Time", "Aerodynamic", "Track 03"])
+
+    def test_slot_loading_detection_and_close_tray_rejected(self):
+        self.assertTrue(backend.is_slot_loading_drive("Apple SuperDrive", 0x21FBEF))
+        self.assertTrue(backend.is_slot_loading_drive("MATSHITA DVD-R", 0x21FBEE))  # bit 0 cleared
+        self.assertFalse(backend.is_slot_loading_drive("PIONEER BDR-UD03", 0x21FBEF))
+
+        player = backend.Player()
+        with patch.object(backend, "rip_is_running", return_value=False), patch.object(backend.Path, "exists", return_value=True):
+            with self.assertRaises(ValueError):
+                player.action(
+                    {"action": "close-tray"},
+                    {"present": True, "path": "/dev/sr0", "slotLoading": True},
+                )
+
+    def test_mount_path_with_spaces_and_backslashes(self):
+        self.assertEqual(
+            backend.decode_mount(r"/media/My\040CD\134Folder"),
+            "/media/My CD\\Folder",
+        )
+
+    def test_no_device_does_not_execute_eject(self):
+        player = backend.Player()
+        with patch.object(backend, "run_checked") as run, patch.object(backend, "rip_is_running", return_value=False):
+            with self.assertRaises(ValueError):
+                player.action({"action": "eject"}, {"present": False})
+            run.assert_not_called()
+
+    def test_cannot_play_or_eject_while_ripping(self):
+        player = backend.Player()
+        state = {"present": True, "path": "/dev/sr0", "kind": "audio", "tracks": [{"number": 1, "audio": True}]}
+        with patch.object(backend, "rip_is_running", return_value=True):
+            with self.assertRaises(ValueError):
+                player.action({"action": "play"}, state)
+            with self.assertRaises(ValueError):
+                player.action({"action": "eject"}, state)
+
+    def test_real_mpv_transport(self):
+        with tempfile.TemporaryDirectory(prefix="omarchy-disc-mpv-") as directory:
+            base = Path(directory)
+            wav = base / "source.wav"
+            with wave.open(str(wav), "wb") as out:
+                out.setnchannels(1)
+                out.setsampwidth(2)
+                out.setframerate(8000)
+                out.writeframes(b"\0\0" * 8000 * 12)
+            metadata = base / "chapters.txt"
+            metadata.write_text(
+                ";FFMETADATA1\n"
+                "[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=6000\ntitle=Track 01\n"
+                "[CHAPTER]\nTIMEBASE=1/1000\nSTART=6000\nEND=12000\ntitle=Track 02\n",
+                encoding="utf-8",
+            )
+            media = base / "test.mka"
+            subprocess.run(
+                ["ffmpeg", "-v", "error", "-i", str(wav), "-i", str(metadata),
+                 "-map_metadata", "1", "-c:a", "pcm_s16le", str(media)],
+                check=True,
+            )
+            with patch.object(backend, "RUNTIME", base), patch.object(backend, "rip_is_running", return_value=False):
+                player = backend.Player()
+                player.process = subprocess.Popen(
+                    ["mpv", "--no-config", "--ao=null", "--no-video", "--no-terminal",
+                     "--idle=yes", "--pause=yes", f"--input-ipc-server={player.ipc}", str(media)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                state = {
+                    "kind": "audio",
+                    "tracks": [
+                        {"number": 1, "audio": True, "start": 0.0, "duration": 6.0},
+                        {"number": 2, "audio": True, "start": 6.0, "duration": 6.0},
+                    ],
+                }
+                try:
+                    deadline = time.monotonic() + 5
+                    while not player.snapshot(state)["loaded"] and time.monotonic() < deadline:
+                        time.sleep(0.05)
+                    self.assertTrue(player.loaded)
+                    self.assertFalse(player.snapshot(state)["playing"])
+
+                    player.action({"action": "play"}, state)
+                    time.sleep(0.25)
+                    snap = player.snapshot(state)
+                    self.assertTrue(snap["playing"])
+                    self.assertIsNotNone(snap["audioInfo"])
+                    self.assertEqual(snap["audioInfo"]["bits"], 16)
+                    self.assertEqual(snap["audioInfo"]["sampleRate"], 8000)
+                    self.assertIn("16-bit / 8 kHz", snap["audioInfo"]["summary"])
+
+                    player.action({"action": "play"}, state)
+                    self.assertFalse(player.snapshot(state)["playing"])
+
+                    player.action({"action": "seek", "value": 0.5}, state)
+                    time.sleep(0.1)
+                    self.assertAlmostEqual(player.snapshot(state)["position"], 3.0, delta=0.25)
+
+                    player.action({"action": "next"}, state)
+                    time.sleep(0.1)
+                    self.assertEqual(player.snapshot(state)["track"], 1)
+
+                    player.action({"action": "previous"}, state)
+                    time.sleep(0.1)
+                    self.assertEqual(player.snapshot(state)["track"], 0)
+
+                    player.action({"action": "volume", "value": 120}, state)
+                    self.assertEqual(player.snapshot(state)["volume"], 100)
+                finally:
+                    player.stop()
+                self.assertIsNone(player.process)
+
+    def test_cleanup_stale_mpv_terminates_recorded_orphan(self):
+        with tempfile.TemporaryDirectory(prefix="omarchy-disc-orphan-") as directory:
+            base = Path(directory)
+            with patch.object(backend, "RUNTIME", base):
+                proc = subprocess.Popen(
+                    ["mpv", "--no-config", "--ao=null", "--no-video", "--no-terminal", "--idle=yes"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                try:
+                    backend.record_mpv(proc.pid)
+                    self.assertTrue((base / "mpv.json").is_file())
+                    backend.cleanup_stale_mpv(base / "mpv.sock")
+                    proc.wait(timeout=4)
+                    self.assertIsNotNone(proc.poll())
+                    self.assertFalse((base / "mpv.json").exists())
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=3)
+
+    def test_fake_rip_lifecycle_and_cancel(self):
+        with tempfile.TemporaryDirectory(prefix="omarchy-disc-rip-") as directory:
+            base = Path(directory)
+            state_dir = base / "state"
+            out_dir = base / "rips"
+            env = dict(
+                os.environ,
+                XDG_STATE_HOME=str(state_dir),
+                OMARCHY_DISC_FAKE_RIP="1",
+                OMARCHY_DISC_FAKE_TRACKS="2",
+            )
+            # 1) Full rip completion + ack
+            res = subprocess.run(
+                [sys.executable, str(BACKEND_PATH), "rip", "--out", str(out_dir)],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            job_file = state_dir / "omarchy-disc" / "job.json"
+            self.assertTrue(job_file.is_file())
+            job = backend.json.loads(job_file.read_text(encoding="utf-8"))
+            self.assertEqual(job["state"], "done")
+            self.assertEqual(job["progress"], 100)
+            self.assertFalse(job["seen"])
+
+            ack = subprocess.run(
+                [sys.executable, str(BACKEND_PATH), "ack"],
+                env=env,
+                timeout=5,
+            )
+            self.assertEqual(ack.returncode, 0)
+            job_after = backend.json.loads(job_file.read_text(encoding="utf-8"))
+            self.assertTrue(job_after["seen"])
+
+            # 2) Start longer fake rip and cancel it via pidfd cancel command
+            env_long = dict(env, OMARCHY_DISC_FAKE_TRACKS="30")
+            proc = subprocess.Popen(
+                [sys.executable, str(BACKEND_PATH), "rip", "--out", str(out_dir)],
+                env=env_long,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            try:
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    if job_file.exists():
+                        cur = backend.json.loads(job_file.read_text(encoding="utf-8"))
+                        if cur.get("state") == "running" and cur.get("backendPid"):
+                            break
+                    time.sleep(0.05)
+
+                cancel = subprocess.run(
+                    [sys.executable, str(BACKEND_PATH), "cancel"],
+                    env=env_long,
+                    timeout=10,
+                )
+                self.assertIn(cancel.returncode, (0, backend.EXIT_CANCELLED))
+                proc.wait(timeout=5)
+                final_job = backend.json.loads(job_file.read_text(encoding="utf-8"))
+                self.assertEqual(final_job["state"], "cancelled")
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
