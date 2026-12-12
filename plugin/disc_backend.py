@@ -62,7 +62,7 @@ COVER_TOTAL_TIMEOUT = 15.0
 MB_LOOKUP_TOTAL_TIMEOUT = 25.0
 MB_MAX_WORKERS = 2
 MB_RETRY_BACKOFF_SEC = 25.0
-MB_USER_AGENT = "OmaDisc/1.0 ( https://github.com/fbocolowski/omadisc )"
+MB_USER_AGENT = "OmaDisc/1.1 ( https://github.com/fbocolowski/omadisc )"
 
 # Rip logging & runtime bounds.
 MAX_STATE_BYTES = 1 << 20
