@@ -4,21 +4,48 @@ A native Omarchy bar plugin that combines an **audio CD player**, **optical driv
 
 ## Inspiration & Credits
 
-This project was directly inspired by two MIT-licensed Omarchy plugins and brings together the best ideas from both into a single unified optical-drive widget:
+This project was directly inspired by two MIT-licensed Omarchy plugins and combines the best ideas from both into a single unified optical-drive widget:
 
 - **[Disc Deck (`HakataMike/disc_deck_omarchy`)](https://github.com/HakataMike/disc_deck_omarchy)** — inspired the player-first visual design, iridescent spinning disc artwork, direct Linux `ioctl` drive/TOC inspection, `mpv` CDDA IPC playback, data-disc mount/eject controls, and Qt offscreen plain-text security tests.
 - **[Rip And Burn (`scottharvey/ripandburn`)](https://github.com/scottharvey/ripandburn)** — inspired the one-click FLAC ripping workflow (`whipper`/`abcde`), MusicBrainz DiscID lookup, hardened process-group job lifecycle that survives shell restarts, `pidfd`-verified cancellation, USB drive debouncing, and non-privileged click-to-copy setup hints.
 
 ## Features
 
-- **Audio CD Player** — play/pause, previous/next track, exact seeking, volume percentage indicator (adjusted via `↑`/`↓` or scroll), live audio format/quality readout (`CDDA PCM · 16-bit / 44.1 kHz · 1411 kbps`), and an iridescent spinning disc that follows your Omarchy theme.
+- **Audio CD Player** — play/pause, previous/next track, exact seeking, volume percentage indicator (adjusted via `↑`/`↓` or scroll), live audio format/quality readout (`CDDA PCM · 16-bit / 44.1 kHz · 1411 kbps`), and an iridescent spinning disc that follows your Omarchy theme (including transparent and vertical bars).
 - **MusicBrainz & Cover Art** — computes the disc's MusicBrainz DiscID directly from the kernel TOC (no `libdiscid` required), fetches album title, artist, and track names from `musicbrainz.org`, and downloads front cover art from `coverartarchive.org` with local caching. Can be toggled off in settings.
 - **One-Click Rip to FLAC** — rips audio CDs to tagged FLAC files under `~/Music/rips/Artist/Album/` using `whipper` (or `abcde` as fallback), with per-track progress, diagnostics & rip log drawer, desktop notifications, and 2-click cancel confirmation. Rip jobs run in their own process group and survive closing the popup or restarting `omarchy-shell`.
 - **Optical Drives & Data Discs** — supports both tray and slot-loading drives (e.g. Apple SuperDrive), mounts data discs via `udisksctl`, opens them in your file manager (`xdg-open`), and cleanly stops playback and unmounts before ejection.
 - **Configurable Bar Visibility** — show `always`, only when an optical `drive` is connected (default), or only when `media` is inserted.
 - **Live Translations** — ships English (`en`) and Brazilian Portuguese (`pt-BR`) catalogs via Omarchy's `Translations`.
 
-## Controls
+## Install
+
+```bash
+omarchy plugin add https://github.com/fbocolowski/omadisc --enable
+```
+
+The plugin ID is `fbocolowski.omadisc`. It defaults to the right section of the bar and supports horizontal, vertical, and transparent bars.
+
+## Dependencies
+
+OmaDisc drives existing Linux CLI tools and never installs packages or runs `sudo`:
+
+```bash
+omarchy pkg add mpv whipper flac cdparanoia
+```
+
+- **Playback & Drive:** `mpv` (with CDDA support), `udisksctl`, `eject`, `xdg-open`, `wl-copy`
+- **Ripping:** `whipper` (or `abcde`), `cdparanoia`, `flac`
+
+If your user cannot access `/dev/sr*`, add yourself to the `optical` group and log out and back in:
+
+```bash
+sudo usermod -aG optical $USER
+```
+
+## Usage & Controls
+
+Click the disc icon on the bar to open the player popup. Insert an audio CD and press Play, click a track, or press `F` to rip to FLAC.
 
 | Action | Control |
 | --- | --- |
@@ -43,26 +70,23 @@ Configured on the `fbocolowski.omadisc` widget entry in `~/.config/omarchy/shell
 | `musicbrainzLookup` | `true` | Fetch album, artist, track titles (`musicbrainz.org`) and front cover art (`coverartarchive.org`) from the disc TOC. |
 | `ripDir` | `""` | Custom rip destination folder (blank defaults to `~/Music/rips`). |
 
-## Dependencies
-
-Playback and ripping use standard Linux CLI tools (the plugin never installs packages or runs `sudo`):
+## Remove
 
 ```bash
-omarchy pkg add mpv whipper flac cdparanoia
+omarchy plugin remove fbocolowski.omadisc
 ```
 
-- **Playback & Drive:** `mpv` (with CDDA support), `udisksctl`, `eject`, `xdg-open`, `wl-copy`
-- **Ripping:** `whipper` (or `abcde`), `cdparanoia`, `flac`
+Your ripped music under `~/Music/rips` is left untouched.
 
-If your user cannot access `/dev/sr*`, add yourself to the `optical` group and log back in:
+## Security
 
-```bash
-sudo usermod -aG optical $USER
-```
+OmaDisc runs **unsandboxed** inside `omarchy-shell` as the desktop user. It never runs `sudo`, never installs packages, and never spawns a second Quickshell process. Every external command (`python3`, `mpv`, `whipper`/`abcde`, `udisksctl`, `eject`, `xdg-open`, `wl-copy`, `omarchy-notification-send`/`notify-send`) is executed with an argument vector rather than through a shell.
 
-## Local Development & Install
+- **Network:** limited to optional HTTPS lookups to `musicbrainz.org` (same-host TLS redirects only, 1 MB response cap) and `coverartarchive.org` / `archive.org` (HTTPS-only redirects, 2 MB cap, JPEG/PNG header validation), plus whatever `whipper`/`abcde` fetches during ripping. No telemetry.
+- **Runtime & state files:** stored strictly in user-private (`0700`) XDG directories (`$XDG_RUNTIME_DIR/omadisc`, `$XDG_STATE_HOME/omadisc`, `$XDG_CACHE_HOME/omadisc`) with `O_NOFOLLOW` symlink checks and atomic writes.
+- **UI text safety:** all disc and network metadata renders via `Text.PlainText` and tooltip values are markup-neutralized before reaching shell-owned sinks.
 
-Validate and visually inspect the plugin:
+## Validation & Local Development
 
 ```bash
 python3 tests/test_backend.py
@@ -72,23 +96,20 @@ omarchy agent look plugin . --set previewPreset=playing
 omarchy agent look plugin . --set previewPreset=ripping
 ```
 
-Install locally into Omarchy:
+Install a local checkout into Omarchy:
 
 ```bash
 mkdir -p ~/.config/omarchy/plugins/fbocolowski.omadisc
 cp -r manifest.json README.md LICENSE plugin ~/.config/omarchy/plugins/fbocolowski.omadisc/
+omarchy-shell shell rescanPlugins && omarchy plugin list --json
 omarchy bar put fbocolowski.omadisc --section right
 ```
 
-When updating `.qml` files locally, restart the shell so Qt reloads the QML component cache:
+When editing `.qml` files locally, restart the shell so Qt clears its QML component cache:
 
 ```bash
 omarchy restart shell
 ```
-
-## Security
-
-OmaDisc runs unsandboxed inside `omarchy-shell` as the desktop user. It executes `python3`, `mpv`, `whipper`/`abcde`, `udisksctl`, `eject`, `xdg-open`, `wl-copy`, and `omarchy-notification-send`/`notify-send` using argument vectors (never shell interpolation). Network access is limited to optional HTTPS lookups to `musicbrainz.org` (same-host TLS redirects only, 1 MB cap) and `coverartarchive.org` / `archive.org` (HTTPS-only redirects, 2 MB cap, JPEG/PNG header validation). All disc and network strings render as `Text.PlainText` and tooltip values are markup-neutralized.
 
 ## License
 
