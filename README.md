@@ -70,6 +70,21 @@ Configured on the `fbocolowski.omadisc` widget entry in `~/.config/omarchy/shell
 | `musicbrainzLookup` | `true` | Fetch album, artist, track titles (`musicbrainz.org`) and front cover art (`coverartarchive.org`) from the disc TOC. |
 | `ripDir` | `""` | Custom rip destination folder (blank defaults to `~/Music/rips`). |
 
+## Tested Drives
+
+| Drive | USB / Bus | Mechanism | Status | Notes |
+| --- | --- | --- | --- | --- |
+| **Apple USB SuperDrive (A1379)** (`Apple SuperDrive`, rev `2.00`, USB ID `05ac:1500`) | USB | Slot-loading | Tested | Audio CD playback, MusicBrainz + cover art, FLAC ripping (`whipper`), eject, slot-loading detection |
+
+Have another internal or external optical drive? **Please test OmaDisc with your hardware and open a Pull Request to add your model to this table!**
+
+You can grab your drive's model info with:
+
+```bash
+lsusb
+cat /sys/class/block/sr0/device/{vendor,model,rev}
+```
+
 ## Remove
 
 ```bash
