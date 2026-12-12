@@ -1833,7 +1833,7 @@ class Player:
     def __init__(self, resolver: MetadataResolver = None):
         self.process = None
         self.loaded = False
-        self.volume = 65
+        self.volume = 100
         self.pending = None
         self.deadline = 0
         self.error = ""

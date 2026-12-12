@@ -30,7 +30,7 @@ function defaultDeckState() {
         loaded: false,
         track: 0,
         position: 0,
-        volume: 65,
+        volume: 100,
         audioInfo: null,
         needsOpticalGroup: false,
         musicbrainz: true,
