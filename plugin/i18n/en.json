@@ -1,8 +1,8 @@
 {
-  "title": "OMARCHY DISC",
+  "title": "OMADISC",
   "bar.ripping": "Rip %1%",
   "bar.rippingPreparing": "Ripping…",
-  "bar.tooltip": "Omarchy Disc · %1",
+  "bar.tooltip": "OmaDisc · %1",
   "status.refreshing": "● REFRESHING…",
   "status.playing": "● PLAYING",
   "status.ripping": "● RIPPING %1%",

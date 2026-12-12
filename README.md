@@ -1,4 +1,4 @@
-# Omarchy Disc
+# OmaDisc
 
 A native Omarchy bar plugin that combines an **audio CD player**, **optical drive controls**, **MusicBrainz metadata & album cover art**, and **one-click FLAC ripping** in a single widget.
 
@@ -35,7 +35,7 @@ This project was directly inspired by two MIT-licensed Omarchy plugins and bring
 
 ## Settings
 
-Configured on the `fbocolowski.omarchy-disc` widget entry in `~/.config/omarchy/shell.json` (or via Omarchy bar settings):
+Configured on the `fbocolowski.omadisc` widget entry in `~/.config/omarchy/shell.json` (or via Omarchy bar settings):
 
 | Setting | Default | Description |
 | --- | --- | --- |
@@ -75,9 +75,9 @@ omarchy agent look plugin . --set previewPreset=ripping
 Install locally into Omarchy:
 
 ```bash
-mkdir -p ~/.config/omarchy/plugins/fbocolowski.omarchy-disc
-cp -r manifest.json README.md LICENSE plugin ~/.config/omarchy/plugins/fbocolowski.omarchy-disc/
-omarchy bar put fbocolowski.omarchy-disc --section right
+mkdir -p ~/.config/omarchy/plugins/fbocolowski.omadisc
+cp -r manifest.json README.md LICENSE plugin ~/.config/omarchy/plugins/fbocolowski.omadisc/
+omarchy bar put fbocolowski.omadisc --section right
 ```
 
 When updating `.qml` files locally, restart the shell so Qt reloads the QML component cache:
@@ -88,7 +88,7 @@ omarchy restart shell
 
 ## Security
 
-Omarchy Disc runs unsandboxed inside `omarchy-shell` as the desktop user. It executes `python3`, `mpv`, `whipper`/`abcde`, `udisksctl`, `eject`, `xdg-open`, `wl-copy`, and `omarchy-notification-send`/`notify-send` using argument vectors (never shell interpolation). Network access is limited to optional HTTPS lookups to `musicbrainz.org` (same-host TLS redirects only, 1 MB cap) and `coverartarchive.org` / `archive.org` (HTTPS-only redirects, 2 MB cap, JPEG/PNG header validation). All disc and network strings render as `Text.PlainText` and tooltip values are markup-neutralized.
+OmaDisc runs unsandboxed inside `omarchy-shell` as the desktop user. It executes `python3`, `mpv`, `whipper`/`abcde`, `udisksctl`, `eject`, `xdg-open`, `wl-copy`, and `omarchy-notification-send`/`notify-send` using argument vectors (never shell interpolation). Network access is limited to optional HTTPS lookups to `musicbrainz.org` (same-host TLS redirects only, 1 MB cap) and `coverartarchive.org` / `archive.org` (HTTPS-only redirects, 2 MB cap, JPEG/PNG header validation). All disc and network strings render as `Text.PlainText` and tooltip values are markup-neutralized.
 
 ## License
 

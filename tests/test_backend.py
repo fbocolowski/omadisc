@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Backend tests for Omarchy Disc: TOC, DiscID, MusicBrainz, mpv IPC, and rip lifecycle."""
+"""Backend tests for OmaDisc: TOC, DiscID, MusicBrainz, mpv IPC, and rip lifecycle."""
 import base64
 import hashlib
 import importlib.util
@@ -150,7 +150,7 @@ class DiscBackendTests(unittest.TestCase):
                 player.action({"action": "eject"}, state)
 
     def test_real_mpv_transport(self):
-        with tempfile.TemporaryDirectory(prefix="omarchy-disc-mpv-") as directory:
+        with tempfile.TemporaryDirectory(prefix="omadisc-mpv-") as directory:
             base = Path(directory)
             wav = base / "source.wav"
             with wave.open(str(wav), "wb") as out:
@@ -224,7 +224,7 @@ class DiscBackendTests(unittest.TestCase):
                 self.assertIsNone(player.process)
 
     def test_cleanup_stale_mpv_terminates_recorded_orphan(self):
-        with tempfile.TemporaryDirectory(prefix="omarchy-disc-orphan-") as directory:
+        with tempfile.TemporaryDirectory(prefix="omadisc-orphan-") as directory:
             base = Path(directory)
             with patch.object(backend, "RUNTIME", base):
                 proc = subprocess.Popen(
@@ -245,15 +245,15 @@ class DiscBackendTests(unittest.TestCase):
                         proc.wait(timeout=3)
 
     def test_fake_rip_lifecycle_and_cancel(self):
-        with tempfile.TemporaryDirectory(prefix="omarchy-disc-rip-") as directory:
+        with tempfile.TemporaryDirectory(prefix="omadisc-rip-") as directory:
             base = Path(directory)
             state_dir = base / "state"
             out_dir = base / "rips"
             env = dict(
                 os.environ,
                 XDG_STATE_HOME=str(state_dir),
-                OMARCHY_DISC_FAKE_RIP="1",
-                OMARCHY_DISC_FAKE_TRACKS="2",
+                OMADISC_FAKE_RIP="1",
+                OMADISC_FAKE_TRACKS="2",
             )
             # 1) Full rip completion + ack
             res = subprocess.run(
@@ -264,7 +264,7 @@ class DiscBackendTests(unittest.TestCase):
                 timeout=15,
             )
             self.assertEqual(res.returncode, 0, res.stderr)
-            job_file = state_dir / "omarchy-disc" / "job.json"
+            job_file = state_dir / "omadisc" / "job.json"
             self.assertTrue(job_file.is_file())
             job = backend.json.loads(job_file.read_text(encoding="utf-8"))
             self.assertEqual(job["state"], "done")
@@ -281,7 +281,7 @@ class DiscBackendTests(unittest.TestCase):
             self.assertTrue(job_after["seen"])
 
             # 2) Start longer fake rip and cancel it via pidfd cancel command
-            env_long = dict(env, OMARCHY_DISC_FAKE_TRACKS="30")
+            env_long = dict(env, OMADISC_FAKE_TRACKS="30")
             proc = subprocess.Popen(
                 [sys.executable, str(BACKEND_PATH), "rip", "--out", str(out_dir)],
                 env=env_long,

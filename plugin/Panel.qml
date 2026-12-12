@@ -212,8 +212,8 @@ Panel {
             command("rip", configuredRipDir);
     }
 
-    moduleName: "fbocolowski.omarchy-disc"
-    ipcTarget: "fbocolowski.omarchy-disc"
+    moduleName: "fbocolowski.omadisc"
+    ipcTarget: "fbocolowski.omadisc"
 
     visible: {
         if (previewMode)

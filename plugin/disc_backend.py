@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Omarchy Disc backend: optical-drive inspection, mpv playback, MusicBrainz + cover art, and FLAC ripping.
+"""OmaDisc backend: optical-drive inspection, mpv playback, MusicBrainz + cover art, and FLAC ripping.
 
-Standard library only. Designed for the Omarchy Quickshell plugin `fbocolowski.omarchy-disc`.
+Standard library only. Designed for the Omarchy Quickshell plugin `fbocolowski.omadisc`.
 """
 import argparse
 import base64
@@ -28,13 +28,13 @@ import time
 import urllib.parse
 import urllib.request
 
-RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "omarchy-disc"
+RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "omadisc"
 STATE_DIR = Path(
     os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local" / "state")
-) / "omarchy-disc"
+) / "omadisc"
 CACHE_DIR = Path(
     os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")
-) / "omarchy-disc"
+) / "omadisc"
 COVERS_DIR = CACHE_DIR / "covers"
 
 SETTINGS_PATH = STATE_DIR / "settings.json"
@@ -54,7 +54,7 @@ MB_MAX_TITLE = 200
 MB_MAX_CACHE_ENTRIES = 500
 MB_TIMEOUT = 12
 MB_RETRY_BACKOFF_SEC = 25.0
-MB_USER_AGENT = "OmarchyDisc/1.0 ( https://github.com/fbocolowski/omarchy-disc )"
+MB_USER_AGENT = "OmaDisc/1.0 ( https://github.com/fbocolowski/omadisc )"
 
 # Rip logging & runtime bounds.
 MAX_STATE_BYTES = 1 << 20
@@ -1049,7 +1049,7 @@ def notify(title: str, body: str, urgent: bool = False) -> None:
     if shutil.which("omarchy-notification-send") and not urgent:
         cmd = ["omarchy-notification-send", title, body]
     elif shutil.which("notify-send"):
-        cmd = ["notify-send", "-a", "Omarchy Disc"]
+        cmd = ["notify-send", "-a", "OmaDisc"]
         if urgent:
             cmd += ["-u", "critical"]
         cmd += [title, body]
@@ -1062,12 +1062,12 @@ def notify(title: str, body: str, urgent: bool = False) -> None:
 
 
 def fake_rip_enabled() -> bool:
-    return os.environ.get("OMARCHY_DISC_FAKE_RIP", "") not in ("", "0")
+    return os.environ.get("OMADISC_FAKE_RIP", "") not in ("", "0")
 
 
 def fake_rip_command() -> list:
     try:
-        tracks = max(1, int(os.environ.get("OMARCHY_DISC_FAKE_TRACKS", "2")))
+        tracks = max(1, int(os.environ.get("OMADISC_FAKE_TRACKS", "2")))
     except ValueError:
         tracks = 2
     script = (
@@ -1299,7 +1299,7 @@ def cmd_rip(args) -> int:
             return EXIT_CANCELLED
         if code != 0:
             finish_job(identity, state="failed", lastError=tail or "Rip failed")
-            notify("Couldn't rip CD", "Open Omarchy Disc to view the log.", urgent=True)
+            notify("Couldn't rip CD", "Open OmaDisc to view the log.", urgent=True)
             return EXIT_OTHER
 
         out_dir = newest_rip_subdir(out_root, started) or str(out_root)
@@ -1936,7 +1936,7 @@ def send_request(payload: str) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(prog="disc_backend", description="Omarchy Disc backend")
+    parser = argparse.ArgumentParser(prog="disc_backend", description="OmaDisc backend")
     sub = parser.add_subparsers(dest="command")
 
     p_watch = sub.add_parser("watch", help="run backend daemon and stream JSON snapshots")

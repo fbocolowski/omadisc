@@ -94,7 +94,7 @@ Item {{
     }}
 
     TestCase {{
-        name: "OmarchyDiscTextSafety"
+        name: "OmaDiscTextSafety"
         when: windowShown
 
         function test_untrusted_markup_safety() {{
@@ -131,7 +131,7 @@ Item {{
             QT_STYLE_OVERRIDE="Fusion",
         )
         try:
-            with tempfile.TemporaryDirectory(prefix="omarchy-disc-text-") as folder:
+            with tempfile.TemporaryDirectory(prefix="omadisc-text-") as folder:
                 test_file = Path(folder) / "tst_text_safety.qml"
                 test_file.write_text(qml, encoding="utf-8")
                 result = subprocess.run([runner, "-input", str(test_file)], env=env, timeout=25)

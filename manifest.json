@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "id": "fbocolowski.omarchy-disc",
-  "name": "Omarchy Disc",
+  "id": "fbocolowski.omadisc",
+  "name": "OmaDisc",
   "version": "1.0.0",
   "author": "fbocolowski",
   "license": "MIT",
@@ -13,7 +13,7 @@
     "barWidget": "plugin/Panel.qml"
   },
   "barWidget": {
-    "displayName": "Omarchy Disc",
+    "displayName": "OmaDisc",
     "description": "Play audio CDs, browse data discs, eject trays, and rip audio CDs to FLAC.",
     "category": "Media",
     "allowMultiple": false,
