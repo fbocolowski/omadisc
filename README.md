@@ -24,7 +24,7 @@ This project was directly inspired by two MIT-licensed Omarchy plugins and combi
 omarchy plugin add https://github.com/fbocolowski/omadisc --enable
 ```
 
-The plugin ID is `fbocolowski.omadisc`. It defaults to the right section of the bar and supports horizontal, vertical, and transparent bars.
+The plugin ID is `io.github.fbocolowski.omadisc`. It defaults to the right section of the bar and supports horizontal, vertical, and transparent bars.
 
 ## Dependencies
 
@@ -62,7 +62,7 @@ Click the disc icon on the bar to open the player popup. Insert an audio CD and 
 
 ## Settings
 
-Configured on the `fbocolowski.omadisc` widget entry in `~/.config/omarchy/shell.json` (or via Omarchy bar settings):
+Configured on the `io.github.fbocolowski.omadisc` widget entry in `~/.config/omarchy/shell.json` (or via Omarchy bar settings):
 
 | Setting | Default | Description |
 | --- | --- | --- |
@@ -88,7 +88,7 @@ cat /sys/class/block/sr0/device/{vendor,model,rev}
 ## Remove
 
 ```bash
-omarchy plugin remove fbocolowski.omadisc
+omarchy plugin remove io.github.fbocolowski.omadisc
 ```
 
 Your ripped music under `~/Music/rips` is left untouched.
@@ -114,10 +114,10 @@ omarchy agent look plugin . --set previewPreset=ripping
 Install a local checkout into Omarchy:
 
 ```bash
-mkdir -p ~/.config/omarchy/plugins/fbocolowski.omadisc
-cp -r manifest.json README.md LICENSE plugin ~/.config/omarchy/plugins/fbocolowski.omadisc/
+mkdir -p ~/.config/omarchy/plugins/io.github.fbocolowski.omadisc
+cp -r manifest.json README.md LICENSE plugin ~/.config/omarchy/plugins/io.github.fbocolowski.omadisc/
 omarchy-shell shell rescanPlugins && omarchy plugin list --json
-omarchy bar put fbocolowski.omadisc --section right
+omarchy bar put io.github.fbocolowski.omadisc --section right
 ```
 
 When editing `.qml` files locally, restart the shell so Qt clears its QML component cache:

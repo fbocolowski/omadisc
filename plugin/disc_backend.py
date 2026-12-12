@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """OmaDisc backend: optical-drive inspection, mpv playback, MusicBrainz + cover art, and FLAC ripping.
 
-Standard library only. Designed for the Omarchy Quickshell plugin `fbocolowski.omadisc`.
+Standard library only. Designed for the Omarchy Quickshell plugin `io.github.fbocolowski.omadisc`.
 """
 import argparse
 import base64

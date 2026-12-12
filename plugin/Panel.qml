@@ -227,8 +227,8 @@ Panel {
             command("rip", configuredRipDir);
     }
 
-    moduleName: "fbocolowski.omadisc"
-    ipcTarget: "fbocolowski.omadisc"
+    moduleName: "io.github.fbocolowski.omadisc"
+    ipcTarget: "io.github.fbocolowski.omadisc"
 
     visible: {
         if (previewMode)
