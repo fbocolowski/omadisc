@@ -6,6 +6,8 @@ import http.server
 import importlib.util
 import os
 from pathlib import Path
+import socket
+import ssl
 import struct
 import subprocess
 import sys
@@ -488,6 +490,219 @@ class DiscBackendTests(unittest.TestCase):
         self.assertIn("boom", note)
         self.assertEqual(resolver._active_workers, 0)
         self.assertEqual(resolver._inflight, set())
+
+    def test_https_deadline_enforced_before_body_and_releases_workers(self):
+        with tempfile.TemporaryDirectory(prefix="omadisc-tls-") as directory:
+            base = Path(directory)
+            cert = base / "cert.pem"
+            key = base / "key.pem"
+            subprocess.run(
+                [
+                    "openssl", "req", "-x509", "-newkey", "rsa:2048",
+                    "-keyout", str(key), "-out", str(cert),
+                    "-days", "1", "-nodes",
+                    "-subj", "/CN=127.0.0.1",
+                    "-addext", "subjectAltName=IP:127.0.0.1",
+                ],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+
+            server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            server_ctx.load_cert_chain(certfile=str(cert), keyfile=str(key))
+            client_ctx = ssl.create_default_context(cafile=str(cert))
+
+            stop_event = threading.Event()
+            fast_payload = backend.json.dumps(
+                {
+                    "releases": [
+                        {
+                            "id": "751218ff-0af7-4407-938e-746203a04a2d",
+                            "title": "Fast Album",
+                            "cover-art-archive": {"front": False},
+                            "artist-credit": [{"name": "Fast Artist"}],
+                            "media": [{"tracks": [{"title": "Track One"}]}],
+                        }
+                    ]
+                }
+            ).encode("utf-8")
+
+            def handle_tls_client(raw_conn):
+                try:
+                    with server_ctx.wrap_socket(raw_conn, server_side=True) as tls_conn:
+                        tls_conn.settimeout(2.0)
+                        req_bytes = b""
+                        while b"\r\n\r\n" not in req_bytes and len(req_bytes) < 8192:
+                            chunk = tls_conn.recv(1024)
+                            if not chunk:
+                                return
+                            req_bytes += chunk
+                        first_line = req_bytes.split(b"\r\n", 1)[0].decode("ascii", "replace")
+                        if "disc-fast" in first_line:
+                            resp = (
+                                b"HTTP/1.1 200 OK\r\n"
+                                b"Content-Type: application/json\r\n"
+                                + f"Content-Length: {len(fast_payload)}\r\n".encode("ascii")
+                                + b"Connection: close\r\n\r\n"
+                                + fast_payload
+                            )
+                            tls_conn.sendall(resp)
+                            return
+                        # Trickle status + headers slowly (1 byte every 40ms) so a per-read
+                        # socket inactivity timeout (10s) would never fire.
+                        header_stream = (
+                            b"HTTP/1.1 200 OK\r\n"
+                            + b"".join(f"X-Slow-{i}: value\r\n".encode("ascii") for i in range(40))
+                            + b"\r\n{}"
+                        )
+                        for idx in range(len(header_stream)):
+                            if stop_event.is_set():
+                                return
+                            tls_conn.sendall(header_stream[idx : idx + 1])
+                            time.sleep(0.04)
+                except OSError:
+                    pass
+                finally:
+                    try:
+                        raw_conn.close()
+                    except OSError:
+                        pass
+
+            tls_listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            tls_listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            tls_listener.bind(("127.0.0.1", 0))
+            tls_listener.listen(16)
+            tls_port = tls_listener.getsockname()[1]
+
+            def accept_tls():
+                tls_listener.settimeout(0.2)
+                while not stop_event.is_set():
+                    try:
+                        conn, _ = tls_listener.accept()
+                    except TimeoutError:
+                        continue
+                    except OSError:
+                        break
+                    threading.Thread(target=handle_tls_client, args=(conn,), daemon=True).start()
+
+            tls_thread = threading.Thread(target=accept_tls, daemon=True)
+            tls_thread.start()
+
+            # Separate listener that accepts TCP but never responds to TLS handshake.
+            stall_listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            stall_listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            stall_listener.bind(("127.0.0.1", 0))
+            stall_listener.listen(4)
+            stall_port = stall_listener.getsockname()[1]
+            stalled_conns = []
+
+            def accept_stall():
+                stall_listener.settimeout(0.2)
+                while not stop_event.is_set():
+                    try:
+                        conn, _ = stall_listener.accept()
+                        stalled_conns.append(conn)
+                    except TimeoutError:
+                        continue
+                    except OSError:
+                        break
+
+            stall_thread = threading.Thread(target=accept_stall, daemon=True)
+            stall_thread.start()
+
+            try:
+                tls_opener = urllib.request.build_opener(
+                    backend._DeadlineHTTPSHandler(context=client_ctx),
+                    backend._SameHostRedirects(),
+                )
+
+                # 1) Stalled TLS handshake aborts at the wall-clock deadline.
+                hs_req = urllib.request.Request(f"https://127.0.0.1:{stall_port}/handshake")
+                hs_req._deadline = time.monotonic() + 0.25
+                t0 = time.monotonic()
+                with self.assertRaises((TimeoutError, urllib.error.URLError)) as ctx:
+                    tls_opener.open(hs_req, timeout=10)
+                if isinstance(ctx.exception, urllib.error.URLError):
+                    self.assertIsInstance(ctx.exception.reason, TimeoutError)
+                self.assertLess(time.monotonic() - t0, 1.5)
+
+                # 2) Trickling status/headers abort inside opener.open() for both MB and cover art.
+                cover_attempts = []
+
+                class LocalHostRewritingOpener:
+                    def __init__(self, target_host, record=None):
+                        self.target_host = target_host
+                        self.record = record
+
+                    def open(self, req, timeout=None):
+                        if self.record is not None:
+                            self.record.append(req.full_url)
+                        parts = urllib.parse.urlsplit(req.full_url)
+                        local_url = urllib.parse.urlunsplit(
+                            ("https", f"127.0.0.1:{tls_port}", parts.path, parts.query, "")
+                        )
+                        local_req = urllib.request.Request(local_url, headers=dict(req.header_items()))
+                        local_req._deadline = getattr(req, "_deadline", None)
+                        resp = tls_opener.open(local_req, timeout=timeout)
+                        resp.url = f"https://{self.target_host}{parts.path}"
+                        return resp
+
+                mb_opener = LocalHostRewritingOpener(backend.MB_HOST)
+                caa_opener = LocalHostRewritingOpener(backend.CAA_HOST, record=cover_attempts)
+
+                with (
+                    patch.object(backend, "MB_CACHE_PATH", base / "musicbrainz.json"),
+                    patch.object(backend, "COVERS_DIR", base / "covers"),
+                    patch.object(backend, "MB_OPENER", mb_opener),
+                    patch.object(backend, "CAA_OPENER", caa_opener),
+                    patch.object(backend, "MB_TOTAL_TIMEOUT", 0.3),
+                    patch.object(backend, "COVER_TOTAL_TIMEOUT", 0.3),
+                    patch.object(backend, "MB_LOOKUP_TOTAL_TIMEOUT", 0.35),
+                ):
+                    t0 = time.monotonic()
+                    meta, status, note = backend.fetch_musicbrainz("disc-slow-hdr", expected_tracks=1)
+                    self.assertEqual(meta, {})
+                    self.assertEqual(status, "error")
+                    self.assertIn("timed out", note.lower())
+                    self.assertLess(time.monotonic() - t0, 1.5)
+
+                    t0 = time.monotonic()
+                    cover = backend.fetch_cover_art("751218ff-0af7-4407-938e-746203a04a2d")
+                    self.assertEqual(cover, "")
+                    self.assertEqual(len(cover_attempts), 1)
+                    self.assertLess(time.monotonic() - t0, 1.5)
+
+                    # 3) Occupy both worker slots with slow-header requests, then swap to disc-fast.
+                    # Expiry must release worker slots and resolve disc-fast promptly.
+                    resolver = backend.MetadataResolver(enabled=True, max_workers=2)
+                    t0 = time.monotonic()
+                    self.assertEqual(resolver.get_or_start("disc-slow-1", 1)[1], "loading")
+                    self.assertEqual(resolver.get_or_start("disc-slow-2", 1)[1], "loading")
+                    self.assertEqual(resolver.get_or_start("disc-fast", 1)[1], "loading")
+
+                    fast_meta = None
+                    deadline = time.monotonic() + 3.0
+                    while time.monotonic() < deadline:
+                        fast_meta, st, _ = resolver.get_or_start("disc-fast", 1)
+                        if st == "found" and resolver._active_workers == 0:
+                            break
+                        time.sleep(0.02)
+
+                    self.assertIsNotNone(fast_meta)
+                    self.assertEqual(fast_meta["album"], "Fast Album")
+                    self.assertEqual(resolver._active_workers, 0)
+                    self.assertEqual(resolver._inflight, set())
+                    self.assertLess(time.monotonic() - t0, 2.5)
+            finally:
+                stop_event.set()
+                tls_listener.close()
+                stall_listener.close()
+                for conn in stalled_conns:
+                    try:
+                        conn.close()
+                    except OSError:
+                        pass
 
     def test_i18n_catalog_parity(self):
         i18n_dir = BACKEND_PATH.parent / "i18n"

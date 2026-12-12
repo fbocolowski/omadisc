@@ -10,6 +10,8 @@ import ctypes
 import fcntl
 import grp
 import hashlib
+import http.client
+import io
 import json
 import os
 from pathlib import Path
@@ -19,6 +21,7 @@ import select
 import shutil
 import signal
 import socket
+import ssl
 import stat
 import struct
 import subprocess
@@ -600,8 +603,159 @@ class _CoverArtRedirects(_BoundedRedirectHandler):
         return host == CAA_HOST or host == "archive.org" or host.endswith(".archive.org")
 
 
-MB_OPENER = urllib.request.build_opener(_SameHostRedirects())
-CAA_OPENER = urllib.request.build_opener(_CoverArtRedirects())
+class _DeadlineReader(io.RawIOBase):
+    """RawIOBase wrapper around SocketIO enforcing a monotonic wall-clock deadline."""
+
+    def __init__(self, raw, sock, deadline: float):
+        self._raw = raw
+        self._sock = sock
+        self._deadline = deadline
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, b):
+        remaining = self._deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Download deadline exceeded")
+        try:
+            self._sock.settimeout(max(0.001, min(MB_TIMEOUT, remaining)))
+        except OSError:
+            pass
+        n = self._raw.readinto(b)
+        if time.monotonic() > self._deadline:
+            raise TimeoutError("Download deadline exceeded")
+        return n
+
+    def close(self) -> None:
+        try:
+            self._raw.close()
+        finally:
+            super().close()
+
+
+class _DeadlineHTTPResponse(http.client.HTTPResponse):
+    """HTTPResponse whose status, headers, and body reads all obey a wall-clock deadline."""
+
+    def __init__(self, sock, debuglevel=0, method=None, url=None, deadline: float = None):
+        super().__init__(sock, debuglevel=debuglevel, method=method, url=url)
+        self._deadline = deadline
+        if deadline is not None and self.fp is not None:
+            raw = self.fp.detach()
+            self.fp = io.BufferedReader(_DeadlineReader(raw, sock, deadline))
+
+
+class _DeadlineHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPSConnection enforcing a single monotonic deadline across connect, TLS, headers, and body."""
+
+    def __init__(self, host, port=None, *args, deadline: float = None, **kwargs):
+        self._deadline = deadline
+        super().__init__(host, port, *args, **kwargs)
+        if deadline is not None:
+            self.response_class = self._make_response
+
+    def _remaining(self) -> float:
+        remaining = self._deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Download deadline exceeded")
+        return remaining
+
+    def _make_response(self, sock, debuglevel=0, method=None, url=None):
+        return _DeadlineHTTPResponse(
+            sock, debuglevel=debuglevel, method=method, url=url, deadline=self._deadline
+        )
+
+    def _create_connection(
+        self, address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_address=None
+    ):
+        if self._deadline is None:
+            return socket.create_connection(address, timeout, source_address)
+        host, port = address
+        self._remaining()
+        last_exc = None
+        for af, socktype, proto, _, sa in socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM):
+            remaining = self._remaining()
+            sock = None
+            try:
+                sock = socket.socket(af, socktype, proto)
+                sock.settimeout(min(MB_TIMEOUT, remaining))
+                if source_address:
+                    sock.bind(source_address)
+                sock.connect(sa)
+                return sock
+            except OSError as exc:
+                last_exc = exc
+                if sock is not None:
+                    sock.close()
+                if time.monotonic() >= self._deadline:
+                    raise TimeoutError("Download deadline exceeded") from exc
+        if last_exc is not None:
+            raise last_exc
+        raise OSError("getaddrinfo returns an empty list")
+
+    def connect(self):
+        if self._deadline is None:
+            return super().connect()
+        self.timeout = min(MB_TIMEOUT, self._remaining())
+        http.client.HTTPConnection.connect(self)
+        server_hostname = self._tunnel_host if self._tunnel_host else self.host
+        try:
+            wrapped = self._context.wrap_socket(
+                self.sock,
+                server_hostname=server_hostname,
+                do_handshake_on_connect=False,
+            )
+            self.sock = wrapped
+            wrapped.setblocking(False)
+            while True:
+                remaining = self._remaining()
+                try:
+                    wrapped.do_handshake()
+                    break
+                except ssl.SSLWantReadError:
+                    readable, _, _ = select.select([wrapped], [], [], remaining)
+                    if not readable:
+                        raise TimeoutError("Download deadline exceeded")
+                except ssl.SSLWantWriteError:
+                    _, writable, _ = select.select([], [wrapped], [], remaining)
+                    if not writable:
+                        raise TimeoutError("Download deadline exceeded")
+            wrapped.settimeout(min(MB_TIMEOUT, self._remaining()))
+        except BaseException:
+            self.close()
+            raise
+
+    def send(self, data):
+        if self._deadline is not None:
+            remaining = self._remaining()
+            if self.sock is not None:
+                self.sock.settimeout(min(MB_TIMEOUT, remaining))
+        super().send(data)
+        if self._deadline is not None and time.monotonic() > self._deadline:
+            raise TimeoutError("Download deadline exceeded")
+
+    def getresponse(self):
+        if self._deadline is not None:
+            remaining = self._remaining()
+            if self.sock is not None:
+                self.sock.settimeout(min(MB_TIMEOUT, remaining))
+        return super().getresponse()
+
+
+class _DeadlineHTTPSHandler(urllib.request.HTTPSHandler):
+    """HTTPSHandler that passes req._deadline down to _DeadlineHTTPSConnection."""
+
+    def https_open(self, req):
+        return self.do_open(
+            _DeadlineHTTPSConnection,
+            req,
+            context=self._context,
+            deadline=getattr(req, "_deadline", None),
+        )
+
+
+MB_OPENER = urllib.request.build_opener(_DeadlineHTTPSHandler(), _SameHostRedirects())
+CAA_OPENER = urllib.request.build_opener(_DeadlineHTTPSHandler(), _CoverArtRedirects())
 
 
 def _set_response_timeout(resp, timeout: float) -> None:
@@ -611,7 +765,7 @@ def _set_response_timeout(resp, timeout: float) -> None:
     sock = getattr(raw, "_sock", None)
     if sock is not None and hasattr(sock, "settimeout"):
         try:
-            sock.settimeout(max(0.001, timeout))
+            sock.settimeout(max(0.001, min(MB_TIMEOUT, timeout)))
         except OSError:
             pass
 
@@ -777,6 +931,12 @@ def fetch_cover_art(release_id: str, deadline: float = None) -> str:
             dest = COVERS_DIR / f"{release_id}{ext}"
             write_bytes_atomic(dest, data)
             return str(dest)
+        except urllib.error.HTTPError as exc:
+            try:
+                exc.close()
+            except Exception:
+                pass
+            continue
         except Exception:
             continue
     return ""
@@ -840,9 +1000,14 @@ def fetch_musicbrainz(disc_id: str, expected_tracks: int = 0, deadline: float = 
             return {}, "error", "MusicBrainz response too large"
         payload = json.loads(raw.decode("utf-8", "replace"))
     except urllib.error.HTTPError as exc:
-        if exc.code == 404:
+        code = exc.code
+        try:
+            exc.close()
+        except Exception:
+            pass
+        if code == 404:
             return {}, "not-found", "Disc not listed in MusicBrainz"
-        return {}, "error", f"MusicBrainz HTTP {exc.code}"
+        return {}, "error", f"MusicBrainz HTTP {code}"
     except TimeoutError:
         return {}, "error", "MusicBrainz lookup timed out"
     except urllib.error.URLError as exc:
