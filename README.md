@@ -1,5 +1,7 @@
 # OmaDisc
 
+![OmaDisc](preview.png)
+
 A native Omarchy bar plugin that combines an **audio CD player**, **optical drive controls**, **MusicBrainz metadata & album cover art**, and **one-click FLAC ripping** in a single widget.
 
 ## Inspiration & Credits
