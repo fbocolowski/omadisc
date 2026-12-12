@@ -311,6 +311,18 @@ class DiscBackendTests(unittest.TestCase):
                     proc.kill()
                     proc.wait(timeout=5)
 
+    def test_i18n_catalog_parity(self):
+        i18n_dir = BACKEND_PATH.parent / "i18n"
+        en = backend.json.loads((i18n_dir / "en.json").read_text(encoding="utf-8"))
+        pt_br = backend.json.loads((i18n_dir / "pt-BR.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(en.keys()), set(pt_br.keys()))
+        for key, value in en.items():
+            if isinstance(value, dict):
+                self.assertIsInstance(pt_br[key], dict)
+                self.assertEqual(set(value.keys()), set(pt_br[key].keys()))
+            else:
+                self.assertTrue(str(pt_br[key]).strip(), f"Empty pt-BR translation for {key}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -62,6 +62,8 @@
   "alerts.missingTools": "Install missing tools to enable all features:",
   "alerts.copy": "Copy",
   "alerts.copied": "Copied",
+  "errors.contactPlayer": "Could not contact the player",
+  "errors.driveFailed": "Drive operation failed",
   "footer.audio": "SPACE play · ← → tracks · ↑ ↓ vol · F rip · L log · R refresh",
   "footer.idle": "R refresh · L log",
   "footer.esc": "ESC close"

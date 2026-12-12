@@ -1070,14 +1070,14 @@ def fake_rip_command() -> list:
         tracks = max(1, int(os.environ.get("OMADISC_FAKE_TRACKS", "2")))
     except ValueError:
         tracks = 2
-    script = (
-        f"for t in $(seq 1 {tracks}); do "
-        f'echo "Reading track $t of {tracks} ... 50%"; sleep 0.2; '
-        f'echo "Reading track $t of {tracks} ... 100%"; sleep 0.2; '
-        f'echo "Verifying track $t of {tracks} ... 100%"; sleep 0.2; '
-        "done"
+    code = (
+        "import time\n"
+        f"for t in range(1, {tracks + 1}):\n"
+        f"    print(f'Reading track {{t}} of {tracks} ... 50%', flush=True); time.sleep(0.2)\n"
+        f"    print(f'Reading track {{t}} of {tracks} ... 100%', flush=True); time.sleep(0.2)\n"
+        f"    print(f'Verifying track {{t}} of {tracks} ... 100%', flush=True); time.sleep(0.2)\n"
     )
-    return ["bash", "-c", script]
+    return [sys.executable, "-u", "-c", code]
 
 
 class RipRunner:

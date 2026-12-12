@@ -62,6 +62,8 @@
   "alerts.missingTools": "Instale as ferramentas ausentes para habilitar todos os recursos:",
   "alerts.copy": "Copiar",
   "alerts.copied": "Copiado",
+  "errors.contactPlayer": "Não foi possível contatar o player",
+  "errors.driveFailed": "Falha na operação do drive",
   "footer.audio": "SPACE tocar · ← → faixas · ↑ ↓ vol · F ripar · L log · R atualizar",
   "footer.idle": "R atualizar · L log",
   "footer.esc": "ESC fechar"

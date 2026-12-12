@@ -318,9 +318,9 @@ Panel {
             onStreamFinished: {
                 var result = Model.parseSnapshot(text);
                 if (!result)
-                    root.commandError = "Could not contact the player";
+                    root.commandError = strings.t("errors.contactPlayer");
                 else if (!result.ok)
-                    root.commandError = result.error || "Drive operation failed";
+                    root.commandError = result.error || strings.t("errors.driveFailed");
             }
         }
     }
