@@ -9,6 +9,13 @@ import "Model.js" as Model
 Panel {
     id: root
 
+    // Standard Omarchy 4.6 bar-slot properties injected by the host bar.
+    property string fixedEdge: "center"
+    property bool inTraySection: false
+    property bool underFullscreen: false
+    readonly property bool vertical: bar ? bar.vertical : false
+    readonly property string barFontFamily: (bar && bar.fontFamily) ? bar.fontFamily : Commons.Style.font.family
+
     readonly property string helper: String(Qt.resolvedUrl("disc_backend.py")).replace(/^file:\/\//, "")
     readonly property string homeDir: Quickshell.env("HOME") || ""
 
@@ -120,6 +127,14 @@ Panel {
                 ? strings.t("bar.ripping").arg(ripInfo.progress)
                 : strings.t("bar.rippingPreparing");
         return "";
+    }
+
+    readonly property string barVerticalSummary: {
+        if (!ripping)
+            return "";
+        return ripInfo.progress !== null && ripInfo.progress !== undefined
+            ? ripInfo.progress + "%"
+            : "…";
     }
 
     readonly property string tooltipSummary: {
@@ -316,8 +331,8 @@ Panel {
         bar: root.bar
         labelVisible: false
         hasVisualContent: true
-        fixedWidth: vertical ? -1 : (root.barSummary !== "" ? Math.max(Commons.Style.space(86), barRow.implicitWidth + Commons.Style.space(18)) : Commons.Style.space(28))
-        fixedHeight: vertical ? Commons.Style.space(root.barSummary !== "" ? 44 : 28) : -1
+        fixedWidth: root.vertical ? -1 : (root.barSummary !== "" ? Math.max(Commons.Style.space(86), barRow.implicitWidth + Commons.Style.space(18)) : Commons.Style.bar.iconSlot)
+        fixedHeight: root.vertical ? (root.barVerticalSummary !== "" ? Math.max(Commons.Style.space(42), barCol.implicitHeight + Commons.Style.space(10)) : Commons.Style.bar.iconSlot) : -1
         tooltipText: strings.t("bar.tooltip").arg(Model.neutralizeMarkup(root.tooltipSummary))
         onPressed: function(b) {
             if (b === Qt.MiddleButton && root.canPlay)
@@ -331,6 +346,7 @@ Panel {
 
         Row {
             id: barRow
+            visible: !root.vertical
             anchors.centerIn: parent
             spacing: Commons.Style.space(7)
 
@@ -339,17 +355,40 @@ Panel {
                 height: width
                 anchors.verticalCenter: parent.verticalCenter
                 hasDisc: root.hasDisc || root.ripping
-                spinning: root.discSpinning
-                holeColor: Commons.Color.bar.background
+                spinning: root.discSpinning && !root.underFullscreen
             }
 
             PlainText {
-                visible: root.barSummary !== "" && !button.vertical
+                visible: root.barSummary !== ""
                 text: root.barSummary
-                color: Commons.Color.bar.text
-                font.family: Commons.Style.font.family
+                color: root.barForeground
+                font.family: root.barFontFamily
                 font.pixelSize: Commons.Style.font.bodySmall
                 anchors.verticalCenter: parent.verticalCenter
+            }
+        }
+
+        Column {
+            id: barCol
+            visible: root.vertical
+            anchors.centerIn: parent
+            spacing: Commons.Style.space(3)
+
+            Disc {
+                width: Commons.Style.space(17)
+                height: width
+                anchors.horizontalCenter: parent.horizontalCenter
+                hasDisc: root.hasDisc || root.ripping
+                spinning: root.discSpinning && !root.underFullscreen
+            }
+
+            PlainText {
+                visible: root.barVerticalSummary !== ""
+                text: root.barVerticalSummary
+                color: root.barForeground
+                font.family: root.barFontFamily
+                font.pixelSize: Commons.Style.font.caption
+                anchors.horizontalCenter: parent.horizontalCenter
             }
         }
     }
@@ -525,7 +564,6 @@ Panel {
                                 height: width
                                 hasDisc: root.hasDisc || root.ripping
                                 spinning: root.discSpinning && root.opened
-                                holeColor: Commons.Color.popups.background
                             }
 
                             // Album cover sleeve + peeking spinning disc when cover art is loaded
@@ -540,7 +578,6 @@ Panel {
                                     height: width
                                     hasDisc: true
                                     spinning: root.discSpinning && root.opened
-                                    holeColor: Commons.Color.popups.background
                                 }
 
                                 Rectangle {

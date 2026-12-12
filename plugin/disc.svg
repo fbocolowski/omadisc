@@ -16,21 +16,27 @@
       <stop offset=".91" stop-color="#fff" stop-opacity=".14"/>
       <stop offset="1" stop-color="#111627" stop-opacity=".4"/>
     </radialGradient>
+    <mask id="spindle-hole">
+      <rect width="256" height="256" fill="#fff"/>
+      <circle cx="128" cy="128" r="16" fill="#000"/>
+    </mask>
   </defs>
-  <circle cx="128" cy="128" r="126" fill="#0c1120"/>
-  <circle cx="128" cy="128" r="124" fill="url(#silver)"/>
-  <g fill="#f8f3ff" opacity=".2">
-    <path d="M128 128L57 26 78 14Z"/>
-    <path d="M128 128L194 230 218 211Z"/>
-    <path d="M128 128L225 52 206 32Z"/>
+  <g mask="url(#spindle-hole)">
+    <circle cx="128" cy="128" r="126" fill="#0c1120"/>
+    <circle cx="128" cy="128" r="124" fill="url(#silver)"/>
+    <g fill="#f8f3ff" opacity=".2">
+      <path d="M128 128L57 26 78 14Z"/>
+      <path d="M128 128L194 230 218 211Z"/>
+      <path d="M128 128L225 52 206 32Z"/>
+    </g>
+    <circle cx="128" cy="128" r="124" fill="url(#sheen)"/>
+    <g fill="none" stroke="#eeebf7">
+      <circle cx="128" cy="128" r="120" stroke-opacity=".5"/>
+      <circle cx="128" cy="128" r="109" stroke-opacity=".18"/>
+      <circle cx="128" cy="128" r="102" stroke-opacity=".13"/>
+      <circle cx="128" cy="128" r="94" stroke-opacity=".1"/>
+      <circle cx="128" cy="128" r="36" stroke-opacity=".4"/>
+    </g>
+    <circle cx="128" cy="128" r="29" fill="#d3dbe9" fill-opacity=".65"/>
   </g>
-  <circle cx="128" cy="128" r="124" fill="url(#sheen)"/>
-  <g fill="none" stroke="#eeebf7">
-    <circle cx="128" cy="128" r="120" stroke-opacity=".5"/>
-    <circle cx="128" cy="128" r="109" stroke-opacity=".18"/>
-    <circle cx="128" cy="128" r="102" stroke-opacity=".13"/>
-    <circle cx="128" cy="128" r="94" stroke-opacity=".1"/>
-    <circle cx="128" cy="128" r="36" stroke-opacity=".4"/>
-  </g>
-  <circle cx="128" cy="128" r="29" fill="#d3dbe9" fill-opacity=".65"/>
 </svg>
