@@ -2,6 +2,7 @@
 """Backend tests for OmaDisc: TOC, DiscID, MusicBrainz, mpv IPC, and rip lifecycle."""
 import base64
 import hashlib
+import http.server
 import importlib.util
 import os
 from pathlib import Path
@@ -9,9 +10,11 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
+import urllib.request
 import wave
 
 BACKEND_PATH = Path(__file__).resolve().parent.parent / "plugin" / "disc_backend.py"
@@ -310,6 +313,181 @@ class DiscBackendTests(unittest.TestCase):
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait(timeout=5)
+
+    def test_metadata_download_enforces_total_deadline_on_trickle(self):
+        stop_server = threading.Event()
+
+        class TrickleHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", "10000")
+                self.end_headers()
+                try:
+                    for _ in range(200):
+                        if stop_server.is_set():
+                            break
+                        self.wfile.write(b"x")
+                        self.wfile.flush()
+                        time.sleep(0.04)
+                except OSError:
+                    pass
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), TrickleHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            # 1) Direct bounded read over a real trickling HTTP response.
+            start = time.monotonic()
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/slow", timeout=5) as resp:
+                with self.assertRaises(TimeoutError):
+                    backend._read_response_bounded(resp, 1 << 20, time.monotonic() + 0.25)
+            elapsed = time.monotonic() - start
+            self.assertLess(elapsed, 1.5)
+
+            # 2) fetch_musicbrainz respects total deadline on trickling JSON body.
+            class FakeMBOpener:
+                def open(self, req, timeout=None):
+                    resp = urllib.request.urlopen(f"http://127.0.0.1:{port}/mb", timeout=timeout)
+                    resp.url = f"https://{backend.MB_HOST}/ws/2/discid/test-disc"
+                    return resp
+
+            with tempfile.TemporaryDirectory(prefix="omadisc-mb-timeout-") as directory:
+                base = Path(directory)
+                with (
+                    patch.object(backend, "MB_CACHE_PATH", base / "musicbrainz.json"),
+                    patch.object(backend, "MB_OPENER", FakeMBOpener()),
+                ):
+                    t0 = time.monotonic()
+                    meta, status, note = backend.fetch_musicbrainz(
+                        "test-disc", expected_tracks=2, deadline=time.monotonic() + 0.25
+                    )
+                    dt = time.monotonic() - t0
+            self.assertEqual(meta, {})
+            self.assertEqual(status, "error")
+            self.assertIn("timed out", note.lower())
+            self.assertLess(dt, 1.5)
+
+            # 3) fetch_cover_art respects total deadline and does not start front-250 after expiry.
+            attempts = []
+
+            class FakeCAAOpener:
+                def open(self, req, timeout=None):
+                    attempts.append(req.full_url)
+                    resp = urllib.request.urlopen(f"http://127.0.0.1:{port}/cover", timeout=timeout)
+                    resp.url = f"https://{backend.CAA_HOST}/release/test/front-500"
+                    return resp
+
+            with tempfile.TemporaryDirectory(prefix="omadisc-caa-timeout-") as directory:
+                base = Path(directory)
+                with (
+                    patch.object(backend, "COVERS_DIR", base / "covers"),
+                    patch.object(backend, "CAA_OPENER", FakeCAAOpener()),
+                ):
+                    t0 = time.monotonic()
+                    cover = backend.fetch_cover_art(
+                        "751218ff-0af7-4407-938e-746203a04a2d",
+                        deadline=time.monotonic() + 0.25,
+                    )
+                    dt = time.monotonic() - t0
+            self.assertEqual(cover, "")
+            self.assertEqual(len(attempts), 1)
+            self.assertLess(dt, 1.5)
+        finally:
+            stop_server.set()
+            server.shutdown()
+            server.server_close()
+
+    def test_redirect_handler_propagates_and_enforces_deadline(self):
+        handler = backend._SameHostRedirects()
+        req = urllib.request.Request(f"https://{backend.MB_HOST}/a")
+        req.timeout = 10.0
+        req._deadline = time.monotonic() - 0.1
+        with self.assertRaises(TimeoutError):
+            handler.redirect_request(req, None, 302, "Found", {}, f"https://{backend.MB_HOST}/b")
+
+        req2 = urllib.request.Request(f"https://{backend.MB_HOST}/a")
+        req2.timeout = 10.0
+        deadline = time.monotonic() + 0.5
+        req2._deadline = deadline
+        redirected = handler.redirect_request(
+            req2, None, 302, "Found", {}, f"https://{backend.MB_HOST}/b"
+        )
+        self.assertIsNotNone(redirected)
+        self.assertEqual(getattr(redirected, "_deadline", None), deadline)
+        self.assertLessEqual(req2.timeout, 0.5)
+
+    def test_metadata_resolver_bounds_concurrency_and_coalesces_disc_changes(self):
+        resolver = backend.MetadataResolver(enabled=True, max_workers=2)
+        lock = threading.Lock()
+        active = 0
+        max_active = 0
+        started = []
+        both_started = threading.Event()
+        release = threading.Event()
+
+        def fake_fetch(disc_id, expected_tracks):
+            nonlocal active, max_active
+            with lock:
+                active += 1
+                max_active = max(max_active, active)
+                started.append(disc_id)
+                if len(started) == 2:
+                    both_started.set()
+            if disc_id in ("disc-1", "disc-2"):
+                release.wait(timeout=5)
+            with lock:
+                active -= 1
+            return ({"album": f"Album {disc_id}", "titles": ["T1"]}, "found", "ok")
+
+        with patch.object(backend, "fetch_musicbrainz", side_effect=fake_fetch):
+            for idx in range(1, 6):
+                meta, status, _ = resolver.get_or_start(f"disc-{idx}", 1)
+                self.assertIsNone(meta)
+                self.assertEqual(status, "loading")
+                if idx == 2:
+                    self.assertTrue(both_started.wait(timeout=2))
+
+            self.assertEqual(max_active, 2)
+            self.assertEqual(resolver._active_workers, 2)
+            release.set()
+
+            deadline = time.monotonic() + 3.0
+            final_meta = None
+            while time.monotonic() < deadline:
+                final_meta, status, _ = resolver.get_or_start("disc-5", 1)
+                if status == "found" and resolver._active_workers == 0:
+                    break
+                time.sleep(0.02)
+
+        self.assertIsNotNone(final_meta)
+        self.assertEqual(final_meta["album"], "Album disc-5")
+        self.assertLessEqual(max_active, 2)
+        self.assertEqual(started, ["disc-1", "disc-2", "disc-5"])
+        self.assertEqual(resolver._active_workers, 0)
+        self.assertEqual(resolver._inflight, set())
+
+    def test_metadata_resolver_recovers_from_worker_exception(self):
+        resolver = backend.MetadataResolver(enabled=True, max_workers=1)
+        with patch.object(backend, "fetch_musicbrainz", side_effect=RuntimeError("boom")):
+            meta, status, _ = resolver.get_or_start("disc-err", 1)
+            self.assertIsNone(meta)
+            self.assertEqual(status, "loading")
+
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline:
+                _, status, note = resolver.get_or_start("disc-err", 1)
+                if status == "error" and resolver._active_workers == 0:
+                    break
+                time.sleep(0.02)
+
+        self.assertEqual(status, "error")
+        self.assertIn("boom", note)
+        self.assertEqual(resolver._active_workers, 0)
+        self.assertEqual(resolver._inflight, set())
 
     def test_i18n_catalog_parity(self):
         i18n_dir = BACKEND_PATH.parent / "i18n"

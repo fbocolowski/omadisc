@@ -25,6 +25,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -52,7 +53,11 @@ MB_MAX_BYTES = 1 << 20
 COVER_MAX_BYTES = 2 << 20
 MB_MAX_TITLE = 200
 MB_MAX_CACHE_ENTRIES = 500
-MB_TIMEOUT = 12
+MB_TIMEOUT = 10
+MB_TOTAL_TIMEOUT = 15.0
+COVER_TOTAL_TIMEOUT = 15.0
+MB_LOOKUP_TOTAL_TIMEOUT = 25.0
+MB_MAX_WORKERS = 2
 MB_RETRY_BACKOFF_SEC = 25.0
 MB_USER_AGENT = "OmaDisc/1.0 ( https://github.com/fbocolowski/omadisc )"
 
@@ -548,32 +553,89 @@ def probe(skip_ioctl: bool = False, previous: dict = None) -> dict:
 
 # --- MusicBrainz & Cover Art Archive lookup (HTTPS-only, cached) ------------
 
-class _SameHostRedirects(urllib.request.HTTPRedirectHandler):
+class _BoundedRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """HTTPS-only redirect handler that propagates a total monotonic deadline."""
+
+    max_redirections = 5
+    max_repeats = 2
+
+    def _allowed_target(self, parts) -> bool:
+        return False
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         parts = urllib.parse.urlsplit(newurl)
-        if parts.scheme != "https" or parts.hostname != MB_HOST:
+        if parts.scheme != "https" or not self._allowed_target(parts):
             return None
-        return urllib.request.HTTPRedirectHandler.redirect_request(
+        deadline = getattr(req, "_deadline", None)
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Download deadline exceeded")
+            cur = getattr(req, "timeout", None)
+            req.timeout = min(cur, remaining) if isinstance(cur, (int, float)) else remaining
+        # Close the 3xx response so urllib does not drain an unbounded redirect body.
+        if fp is not None:
+            try:
+                fp.close()
+            except Exception:
+                pass
+        new = urllib.request.HTTPRedirectHandler.redirect_request(
             self, req, fp, code, msg, headers, newurl
         )
+        if new is not None and deadline is not None:
+            new._deadline = deadline
+        return new
 
 
-class _CoverArtRedirects(urllib.request.HTTPRedirectHandler):
+class _SameHostRedirects(_BoundedRedirectHandler):
+    def _allowed_target(self, parts) -> bool:
+        return parts.hostname == MB_HOST
+
+
+class _CoverArtRedirects(_BoundedRedirectHandler):
     """Cover Art Archive redirects over HTTPS to archive.org / *.archive.org."""
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        parts = urllib.parse.urlsplit(newurl)
+    def _allowed_target(self, parts) -> bool:
         host = (parts.hostname or "").lower()
-        allowed = host == CAA_HOST or host == "archive.org" or host.endswith(".archive.org")
-        if parts.scheme != "https" or not allowed:
-            return None
-        return urllib.request.HTTPRedirectHandler.redirect_request(
-            self, req, fp, code, msg, headers, newurl
-        )
+        return host == CAA_HOST or host == "archive.org" or host.endswith(".archive.org")
 
 
 MB_OPENER = urllib.request.build_opener(_SameHostRedirects())
 CAA_OPENER = urllib.request.build_opener(_CoverArtRedirects())
+
+
+def _set_response_timeout(resp, timeout: float) -> None:
+    """Tighten the underlying socket timeout on an HTTPResponse if available."""
+    fp = getattr(resp, "fp", None)
+    raw = getattr(fp, "raw", None)
+    sock = getattr(raw, "_sock", None)
+    if sock is not None and hasattr(sock, "settimeout"):
+        try:
+            sock.settimeout(max(0.001, timeout))
+        except OSError:
+            pass
+
+
+def _read_response_bounded(resp, max_bytes: int, deadline: float, chunk_size: int = 16384) -> bytes:
+    """Read up to max_bytes + 1 bytes from resp without exceeding the monotonic deadline."""
+    chunks = []
+    total = 0
+    limit = max_bytes + 1
+    reader = getattr(resp, "read1", None) or resp.read
+    while total < limit:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Download deadline exceeded")
+        _set_response_timeout(resp, remaining)
+        want = min(chunk_size, limit - total)
+        part = reader(want)
+        if not part:
+            break
+        chunks.append(part)
+        total += len(part)
+    if time.monotonic() > deadline:
+        raise TimeoutError("Download deadline exceeded")
+    return b"".join(chunks)
 
 
 def clean_mb_text(value, limit: int = MB_MAX_TITLE) -> str:
@@ -674,7 +736,7 @@ def _valid_image_bytes(data: bytes) -> str:
     return ""
 
 
-def fetch_cover_art(release_id: str) -> str:
+def fetch_cover_art(release_id: str, deadline: float = None) -> str:
     """Download and cache front cover art for a MusicBrainz release ID. Returns local path or ''."""
     if not release_id or not UUID_RE.match(release_id):
         return ""
@@ -688,18 +750,25 @@ def fetch_cover_art(release_id: str) -> str:
         if existing.is_file() and existing.stat().st_size > 100:
             return str(existing)
 
+    if deadline is None:
+        deadline = time.monotonic() + COVER_TOTAL_TIMEOUT
+
     for size in ("front-500", "front-250"):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
         url = f"https://{CAA_HOST}/release/{release_id}/{size}"
         req = urllib.request.Request(url, headers={"User-Agent": MB_USER_AGENT})
+        req._deadline = deadline
         try:
-            with CAA_OPENER.open(req, timeout=MB_TIMEOUT) as resp:
+            with CAA_OPENER.open(req, timeout=min(MB_TIMEOUT, remaining)) as resp:
                 final = urllib.parse.urlsplit(resp.geturl())
                 host = (final.hostname or "").lower()
                 if final.scheme != "https" or not (
                     host == CAA_HOST or host == "archive.org" or host.endswith(".archive.org")
                 ):
                     continue
-                data = resp.read(COVER_MAX_BYTES + 1)
+                data = _read_response_bounded(resp, COVER_MAX_BYTES, deadline)
             if not data or len(data) > COVER_MAX_BYTES:
                 continue
             ext = _valid_image_bytes(data)
@@ -713,10 +782,14 @@ def fetch_cover_art(release_id: str) -> str:
     return ""
 
 
-def fetch_musicbrainz(disc_id: str, expected_tracks: int = 0) -> tuple:
+def fetch_musicbrainz(disc_id: str, expected_tracks: int = 0, deadline: float = None) -> tuple:
     """Look up album/artist/track titles + cover art. Returns (meta_dict, status, note)."""
     if not disc_id or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", disc_id):
         return {}, "idle", ""
+
+    overall_deadline = (
+        deadline if deadline is not None else time.monotonic() + MB_LOOKUP_TOTAL_TIMEOUT
+    )
 
     cache = read_json(MB_CACHE_PATH, {})
     cached = cache.get(disc_id)
@@ -725,7 +798,8 @@ def fetch_musicbrainz(disc_id: str, expected_tracks: int = 0) -> tuple:
         if cover_path and not Path(cover_path).is_file():
             cover_path = ""
         if not cover_path and cached.get("hasCover", True):
-            cover_path = fetch_cover_art(cached["releaseId"])
+            cover_deadline = min(overall_deadline, time.monotonic() + COVER_TOTAL_TIMEOUT)
+            cover_path = fetch_cover_art(cached["releaseId"], deadline=cover_deadline)
             if cover_path:
                 cached["coverPath"] = cover_path
                 try:
@@ -748,14 +822,20 @@ def fetch_musicbrainz(disc_id: str, expected_tracks: int = 0) -> tuple:
             "Loaded from cache",
         )
 
+    mb_deadline = min(overall_deadline, time.monotonic() + MB_TOTAL_TIMEOUT)
+    remaining = mb_deadline - time.monotonic()
+    if remaining <= 0:
+        return {}, "error", "MusicBrainz lookup timed out"
+
     url = f"https://{MB_HOST}/ws/2/discid/{disc_id}?fmt=json&inc=recordings+artist-credits"
     req = urllib.request.Request(url, headers={"User-Agent": MB_USER_AGENT})
+    req._deadline = mb_deadline
     try:
-        with MB_OPENER.open(req, timeout=MB_TIMEOUT) as resp:
+        with MB_OPENER.open(req, timeout=min(MB_TIMEOUT, remaining)) as resp:
             final = urllib.parse.urlsplit(resp.geturl())
             if final.scheme != "https" or final.hostname != MB_HOST:
                 return {}, "error", "MusicBrainz redirect rejected"
-            raw = resp.read(MB_MAX_BYTES + 1)
+            raw = _read_response_bounded(resp, MB_MAX_BYTES, mb_deadline)
         if len(raw) > MB_MAX_BYTES:
             return {}, "error", "MusicBrainz response too large"
         payload = json.loads(raw.decode("utf-8", "replace"))
@@ -763,6 +843,12 @@ def fetch_musicbrainz(disc_id: str, expected_tracks: int = 0) -> tuple:
         if exc.code == 404:
             return {}, "not-found", "Disc not listed in MusicBrainz"
         return {}, "error", f"MusicBrainz HTTP {exc.code}"
+    except TimeoutError:
+        return {}, "error", "MusicBrainz lookup timed out"
+    except urllib.error.URLError as exc:
+        if isinstance(exc.reason, TimeoutError):
+            return {}, "error", "MusicBrainz lookup timed out"
+        return {}, "error", f"MusicBrainz lookup failed: {exc}"
     except Exception as exc:
         return {}, "error", f"MusicBrainz lookup failed: {exc}"
 
@@ -772,7 +858,8 @@ def fetch_musicbrainz(disc_id: str, expected_tracks: int = 0) -> tuple:
 
     cover_path = ""
     if parsed.get("releaseId") and parsed.get("hasCover", True):
-        cover_path = fetch_cover_art(parsed["releaseId"])
+        cover_deadline = min(overall_deadline, time.monotonic() + COVER_TOTAL_TIMEOUT)
+        cover_path = fetch_cover_art(parsed["releaseId"], deadline=cover_deadline)
     parsed["coverPath"] = cover_path
 
     try:
@@ -817,17 +904,22 @@ def apply_musicbrainz_metadata(state: dict, meta: dict) -> dict:
 
 
 class MetadataResolver:
-    """Background MusicBrainz + Cover Art resolver with transient-error retry and forced refresh."""
+    """Background MusicBrainz + Cover Art resolver with bounded concurrency and retry."""
 
-    def __init__(self, enabled: bool = True):
-        self.enabled = enabled
+    def __init__(self, enabled: bool = True, max_workers: int = MB_MAX_WORKERS):
+        self.enabled = bool(enabled)
+        self.max_workers = max(1, int(max_workers))
         self._lock = threading.Lock()
         self._results = {}   # disc_id -> {"meta": dict, "status": str, "note": str, "retryAfter": float}
         self._inflight = set()
+        self._pending = None  # optional (disc_id, expected_tracks) waiting for a worker slot
+        self._active_workers = 0
 
     def set_enabled(self, enabled: bool) -> None:
         with self._lock:
             self.enabled = bool(enabled)
+            if not self.enabled:
+                self._pending = None
 
     def invalidate(self, disc_id: str = "") -> None:
         """Clear failed/incomplete lookup state so refresh retries immediately."""
@@ -842,11 +934,67 @@ class MetadataResolver:
                     if entry["status"] != "found" or not entry["meta"].get("coverPath"):
                         self._results.pop(key, None)
 
+    def _store_result_locked(
+        self, disc_id: str, meta: dict, status: str, note: str, retry_after: float
+    ) -> None:
+        if disc_id not in self._results and len(self._results) >= MB_MAX_CACHE_ENTRIES:
+            self._results.pop(next(iter(self._results)), None)
+        self._results[disc_id] = {
+            "meta": meta,
+            "status": status,
+            "note": note,
+            "retryAfter": retry_after,
+        }
+
+    def _claim_pending_locked(self):
+        if self._pending is None or not self.enabled:
+            self._pending = None
+            return None
+        next_disc, next_tracks = self._pending
+        self._pending = None
+        entry = self._results.get(next_disc)
+        now = time.monotonic()
+        fresh = entry is not None and (entry["status"] == "found" or now < entry["retryAfter"])
+        if next_disc in self._inflight or fresh:
+            return None
+        self._inflight.add(next_disc)
+        return (next_disc, next_tracks)
+
+    def _run_worker(self, initial_disc: str, initial_tracks: int) -> None:
+        current = (initial_disc, initial_tracks)
+        counted = True
+        try:
+            while current is not None:
+                disc_id, expected_tracks = current
+                try:
+                    meta, status, note = fetch_musicbrainz(disc_id, expected_tracks)
+                except Exception as exc:
+                    meta, status, note = {}, "error", f"MusicBrainz lookup failed: {exc}"
+                retry_after = 0.0
+                if status == "error":
+                    retry_after = time.monotonic() + MB_RETRY_BACKOFF_SEC
+                elif status == "not-found":
+                    retry_after = time.monotonic() + 300.0
+                with self._lock:
+                    self._store_result_locked(disc_id, meta, status, note, retry_after)
+                    self._inflight.discard(disc_id)
+                    current = self._claim_pending_locked()
+                    if current is None:
+                        self._active_workers = max(0, self._active_workers - 1)
+                        counted = False
+        finally:
+            if counted:
+                with self._lock:
+                    if current is not None:
+                        self._inflight.discard(current[0])
+                    self._active_workers = max(0, self._active_workers - 1)
+
     def get_or_start(self, disc_id: str, expected_tracks: int) -> tuple:
         """Returns (meta_dict_or_None, status_str, note_str)."""
         if not disc_id:
             return None, "idle", ""
         now = time.monotonic()
+        start_worker = False
         with self._lock:
             if not self.enabled:
                 return None, "disabled", "MusicBrainz lookup disabled in settings"
@@ -858,25 +1006,27 @@ class MetadataResolver:
                     return None, entry["status"], entry["note"]
             if disc_id in self._inflight:
                 return None, "loading", "Looking up MusicBrainz & cover art…"
-            self._inflight.add(disc_id)
+            if self._active_workers < self.max_workers:
+                self._active_workers += 1
+                self._inflight.add(disc_id)
+                if self._pending is not None and self._pending[0] == disc_id:
+                    self._pending = None
+                start_worker = True
+            else:
+                self._pending = (disc_id, expected_tracks)
 
-        def worker():
-            meta, status, note = fetch_musicbrainz(disc_id, expected_tracks)
-            retry_after = 0.0
-            if status == "error":
-                retry_after = time.monotonic() + MB_RETRY_BACKOFF_SEC
-            elif status == "not-found":
-                retry_after = time.monotonic() + 300.0
-            with self._lock:
-                self._results[disc_id] = {
-                    "meta": meta,
-                    "status": status,
-                    "note": note,
-                    "retryAfter": retry_after,
-                }
-                self._inflight.discard(disc_id)
-
-        threading.Thread(target=worker, daemon=True).start()
+        if start_worker:
+            try:
+                threading.Thread(
+                    target=self._run_worker,
+                    args=(disc_id, expected_tracks),
+                    daemon=True,
+                ).start()
+            except Exception:
+                with self._lock:
+                    self._inflight.discard(disc_id)
+                    self._active_workers = max(0, self._active_workers - 1)
+                raise
         return None, "loading", "Looking up MusicBrainz & cover art…"
 
 
