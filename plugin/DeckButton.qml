@@ -1,5 +1,4 @@
 import QtQuick
-import qs.Commons
 import qs.Commons as Commons
 
 Rectangle {
@@ -14,17 +13,17 @@ Rectangle {
     signal clicked()
 
     implicitWidth: compact
-        ? Math.max(Style.space(64), label.implicitWidth + Style.space(20))
-        : Style.space(primary ? 48 : 38)
-    implicitHeight: Style.space(primary ? 48 : 36)
-    radius: primary ? width / 2 : Style.space(8)
+        ? Math.max(Commons.Style.space(64), label.implicitWidth + Commons.Style.space(20))
+        : Commons.Style.space(primary ? 48 : 38)
+    implicitHeight: Commons.Style.space(primary ? 48 : 36)
+    radius: primary ? width / 2 : Commons.Style.space(8)
     color: danger
-        ? (mouse.containsMouse ? Util.alpha(Commons.Color.urgent, 0.28) : Util.alpha(Commons.Color.urgent, 0.18))
+        ? (mouse.containsMouse ? Commons.Util.alpha(Commons.Color.urgent, 0.28) : Commons.Util.alpha(Commons.Color.urgent, 0.18))
         : primary
             ? Commons.Color.accent
-            : (mouse.containsMouse ? Util.alpha(Commons.Color.foreground, 0.12) : Util.alpha(Commons.Color.foreground, 0.045))
+            : (mouse.containsMouse ? Commons.Util.alpha(Commons.Color.foreground, 0.12) : Commons.Util.alpha(Commons.Color.foreground, 0.045))
     border.width: danger ? 1 : 0
-    border.color: danger ? Util.alpha(Commons.Color.urgent, 0.55) : "transparent"
+    border.color: danger ? Commons.Util.alpha(Commons.Color.urgent, 0.55) : "transparent"
     opacity: enabled ? 1 : 0.35
     Accessible.role: Accessible.Button
     Accessible.name: tooltip || text
@@ -39,8 +38,8 @@ Rectangle {
             : root.primary
                 ? Commons.Color.background
                 : Commons.Color.popups.text
-        font.family: Style.font.family
-        font.pixelSize: root.compact ? Style.font.bodySmall : Style.font.title
+        font.family: Commons.Style.font.family
+        font.pixelSize: root.compact ? Commons.Style.font.bodySmall : Commons.Style.font.title
         font.bold: root.danger
     }
 
@@ -56,7 +55,7 @@ Rectangle {
 
     Behavior on color {
         ColorAnimation {
-            duration: Style.duration(120)
+            duration: Commons.Style.duration(120)
             easing.type: Easing.OutCubic
         }
     }

@@ -1,5 +1,5 @@
 import QtQuick
-import qs.Commons
+import qs.Commons as Commons
 
 Item {
     id: root
@@ -7,7 +7,7 @@ Item {
     readonly property real rotationAngle: image.rotation
     property bool spinning: false
     property bool hasDisc: true
-    property color holeColor: "#161c30"
+    property color holeColor: "transparent"
 
     Image {
         id: image
@@ -23,18 +23,19 @@ Item {
             to: 360
             duration: 18000
             loops: Animation.Infinite
-            running: root.visible && root.spinning && Style.duration(100) > 0
+            running: root.visible && root.spinning && Commons.Style.duration(100) > 0
         }
 
         Behavior on opacity {
             NumberAnimation {
-                duration: Style.duration(220)
+                duration: Commons.Style.duration(220)
                 easing.type: Easing.OutCubic
             }
         }
     }
 
     Rectangle {
+        visible: root.holeColor !== "transparent" && root.holeColor.a > 0
         anchors.centerIn: parent
         width: parent.width * 0.125
         height: width

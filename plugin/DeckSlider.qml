@@ -1,5 +1,4 @@
 import QtQuick
-import qs.Commons
 import qs.Commons as Commons
 
 Item {
@@ -9,21 +8,21 @@ Item {
 
     signal moved(real fraction)
 
-    implicitHeight: Style.space(22)
+    implicitHeight: Commons.Style.space(22)
     opacity: enabled ? 1 : 0.35
 
     Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         width: parent.width
-        height: Style.space(4)
+        height: Commons.Style.space(4)
         radius: height / 2
-        color: Util.alpha(Commons.Color.foreground, 0.14)
+        color: Commons.Util.alpha(Commons.Color.foreground, 0.14)
     }
 
     Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         width: parent.width * Math.min(1, Math.max(0, root.value))
-        height: Style.space(4)
+        height: Commons.Style.space(4)
         radius: height / 2
 
         gradient: Gradient {
@@ -44,7 +43,7 @@ Item {
     Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         x: (parent.width - width) * Math.min(1, Math.max(0, root.value))
-        width: Style.space(mouse.containsMouse || mouse.pressed ? 10 : 7)
+        width: Commons.Style.space(mouse.containsMouse || mouse.pressed ? 10 : 7)
         height: width
         radius: width / 2
         color: Commons.Color.popups.text

@@ -1,7 +1,7 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import Quickshell.Io
-import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "Model.js" as Model
@@ -96,7 +96,7 @@ Panel {
     }
 
     readonly property color fg: Commons.Color.popups.text
-    readonly property color muted: Util.alpha(fg, 0.6)
+    readonly property color muted: Commons.Util.alpha(fg, 0.6)
 
     readonly property string heroTitle: {
         if (!hasDrive)
@@ -134,7 +134,7 @@ Panel {
         if (!ripping)
             return "";
         if (ripInfo.trackTotal > 0 && ripInfo.track > 0) {
-            var key = ripInfo.trackPhase === "verifying" ? "rip.verifyingTrack" : "rip.readingTrack";
+            const key = ripInfo.trackPhase === "verifying" ? "rip.verifyingTrack" : "rip.readingTrack";
             return strings.t(key)
                 .arg(Commons.I18n.formatNumber(ripInfo.track))
                 .arg(Commons.I18n.formatNumber(ripInfo.trackTotal))
@@ -316,8 +316,8 @@ Panel {
         bar: root.bar
         labelVisible: false
         hasVisualContent: true
-        fixedWidth: vertical ? -1 : (root.barSummary !== "" ? Math.max(Style.space(86), barRow.implicitWidth + Style.space(18)) : Style.space(28))
-        fixedHeight: vertical ? Style.space(root.barSummary !== "" ? 44 : 28) : -1
+        fixedWidth: vertical ? -1 : (root.barSummary !== "" ? Math.max(Commons.Style.space(86), barRow.implicitWidth + Commons.Style.space(18)) : Commons.Style.space(28))
+        fixedHeight: vertical ? Commons.Style.space(root.barSummary !== "" ? 44 : 28) : -1
         tooltipText: strings.t("bar.tooltip").arg(Model.neutralizeMarkup(root.tooltipSummary))
         onPressed: function(b) {
             if (b === Qt.MiddleButton && root.canPlay)
@@ -332,10 +332,10 @@ Panel {
         Row {
             id: barRow
             anchors.centerIn: parent
-            spacing: Style.space(7)
+            spacing: Commons.Style.space(7)
 
             Disc {
-                width: Style.space(17)
+                width: Commons.Style.space(17)
                 height: width
                 anchors.verticalCenter: parent.verticalCenter
                 hasDisc: root.hasDisc || root.ripping
@@ -347,8 +347,8 @@ Panel {
                 visible: root.barSummary !== "" && !button.vertical
                 text: root.barSummary
                 color: Commons.Color.bar.text
-                font.family: Style.font.family
-                font.pixelSize: Style.font.bodySmall
+                font.family: Commons.Style.font.family
+                font.pixelSize: Commons.Style.font.bodySmall
                 anchors.verticalCenter: parent.verticalCenter
             }
         }
@@ -362,7 +362,7 @@ Panel {
         bar: root.bar
         open: root.opened && root.visible
         focusTarget: keys
-        contentWidth: fittedContentWidth(Style.space(480))
+        contentWidth: fittedContentWidth(Commons.Style.space(480))
         contentHeight: fittedContentHeight(body.implicitHeight)
 
         PanelKeyCatcher {
@@ -406,24 +406,24 @@ Panel {
                     id: body
 
                     width: parent.width
-                    spacing: Style.space(14)
+                    spacing: Commons.Style.space(14)
 
                     // --- Header ---
                     Item {
                         width: parent.width
-                        height: Style.space(42)
+                        height: Commons.Style.space(42)
 
                         PlainText {
                             text: strings.t("title")
                             color: Commons.Color.accent
-                            font.family: Style.font.family
-                            font.pixelSize: Style.font.bodySmall
+                            font.family: Commons.Style.font.family
+                            font.pixelSize: Commons.Style.font.bodySmall
                             font.letterSpacing: 2.2
                         }
 
                         Row {
                             anchors.right: parent.right
-                            spacing: Style.space(8)
+                            spacing: Commons.Style.space(8)
 
                             PlainText {
                                 id: refreshGlyph
@@ -431,8 +431,8 @@ Panel {
                                 color: (root.refreshing || root.metadataLoading || refreshMouse.containsMouse)
                                     ? Commons.Color.accent
                                     : root.muted
-                                font.family: Style.font.family
-                                font.pixelSize: Style.font.bodySmall
+                                font.family: Commons.Style.font.family
+                                font.pixelSize: Commons.Style.font.bodySmall
                                 anchors.verticalCenter: parent.verticalCenter
 
                                 NumberAnimation on rotation {
@@ -440,7 +440,7 @@ Panel {
                                     to: 360
                                     duration: 900
                                     loops: Animation.Infinite
-                                    running: (root.refreshing || root.metadataLoading) && Style.duration(100) > 0
+                                    running: (root.refreshing || root.metadataLoading) && Commons.Style.duration(100) > 0
                                     onRunningChanged: {
                                         if (!running)
                                             refreshGlyph.rotation = 0;
@@ -450,7 +450,7 @@ Panel {
                                 MouseArea {
                                     id: refreshMouse
                                     anchors.fill: parent
-                                    anchors.margins: -Style.space(4)
+                                    anchors.margins: -Commons.Style.space(4)
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: root.triggerRefresh()
@@ -477,13 +477,13 @@ Panel {
                                 color: (root.refreshing || root.playing || root.ripping)
                                     ? Commons.Color.accent
                                     : root.muted
-                                font.family: Style.font.family
-                                font.pixelSize: Style.font.caption
+                                font.family: Commons.Style.font.family
+                                font.pixelSize: Commons.Style.font.caption
                             }
                         }
 
                         PlainText {
-                            y: Style.space(25)
+                            y: Commons.Style.space(25)
                             width: parent.width
                             text: {
                                 if (!root.hasDrive)
@@ -494,8 +494,8 @@ Panel {
                             }
                             elide: Text.ElideRight
                             color: root.muted
-                            font.family: Style.font.family
-                            font.pixelSize: Style.font.bodySmall
+                            font.family: Commons.Style.font.family
+                            font.pixelSize: Commons.Style.font.bodySmall
                         }
                     }
 
@@ -506,7 +506,7 @@ Panel {
                     // --- Hero (Cover art sleeve + spinning disc, or full disc when no cover) ---
                     Item {
                         width: parent.width
-                        height: Math.max(Style.space(176), heroText.implicitHeight)
+                        height: Math.max(Commons.Style.space(176), heroText.implicitHeight)
 
                         // Visual artwork on the right
                         Item {
@@ -514,14 +514,14 @@ Panel {
 
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
-                            width: Math.min(Style.space(178), parent.width * 0.42)
-                            height: Style.space(160)
+                            width: Math.min(Commons.Style.space(178), parent.width * 0.42)
+                            height: Commons.Style.space(160)
 
                             // Full disc when no cover art is available
                             Disc {
                                 visible: root.coverUrl === "" || coverImage.status !== Image.Ready
                                 anchors.centerIn: parent
-                                width: Math.min(parent.width, Style.space(156))
+                                width: Math.min(parent.width, Commons.Style.space(156))
                                 height: width
                                 hasDisc: root.hasDisc || root.ripping
                                 spinning: root.discSpinning && root.opened
@@ -536,7 +536,7 @@ Panel {
                                 Disc {
                                     anchors.right: parent.right
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: Style.space(124)
+                                    width: Commons.Style.space(124)
                                     height: width
                                     hasDisc: true
                                     spinning: root.discSpinning && root.opened
@@ -546,13 +546,13 @@ Panel {
                                 Rectangle {
                                     anchors.left: parent.left
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: Style.space(130)
+                                    width: Commons.Style.space(130)
                                     height: width
-                                    radius: Style.space(8)
+                                    radius: Commons.Style.space(8)
                                     clip: true
-                                    color: Util.alpha(Commons.Color.foreground, 0.08)
+                                    color: Commons.Util.alpha(Commons.Color.foreground, 0.08)
                                     border.width: 1
-                                    border.color: Util.alpha(Commons.Color.foreground, 0.16)
+                                    border.color: Commons.Util.alpha(Commons.Color.foreground, 0.16)
 
                                     Image {
                                         id: coverImage
@@ -569,15 +569,15 @@ Panel {
                         Column {
                             id: heroText
 
-                            width: parent.width - artStage.width - Style.space(12)
+                            width: parent.width - artStage.width - Commons.Style.space(12)
                             anchors.verticalCenter: parent.verticalCenter
-                            spacing: Style.space(6)
+                            spacing: Commons.Style.space(6)
 
                             Rectangle {
-                                width: badge.implicitWidth + Style.space(20)
-                                height: Style.space(23)
+                                width: badge.implicitWidth + Commons.Style.space(20)
+                                height: Commons.Style.space(23)
                                 radius: height / 2
-                                color: Util.alpha(Commons.Color.accent, 0.12)
+                                color: Commons.Util.alpha(Commons.Color.accent, 0.12)
 
                                 PlainText {
                                     id: badge
@@ -591,8 +591,8 @@ Panel {
                                                 ? strings.t("badge.data")
                                                 : strings.t("badge.drive")
                                     color: Commons.Color.accent
-                                    font.family: Style.font.family
-                                    font.pixelSize: Style.font.caption
+                                    font.family: Commons.Style.font.family
+                                    font.pixelSize: Commons.Style.font.caption
                                     font.letterSpacing: 0.8
                                 }
                             }
@@ -604,8 +604,8 @@ Panel {
                                 maximumLineCount: 2
                                 elide: Text.ElideRight
                                 color: root.fg
-                                font.family: Style.font.family
-                                font.pixelSize: Style.font.display
+                                font.family: Commons.Style.font.family
+                                font.pixelSize: Commons.Style.font.display
                                 font.bold: true
                             }
 
@@ -615,8 +615,8 @@ Panel {
                                 text: root.deckState.artist || ""
                                 elide: Text.ElideRight
                                 color: root.muted
-                                font.family: Style.font.family
-                                font.pixelSize: Style.font.body
+                                font.family: Commons.Style.font.family
+                                font.pixelSize: Commons.Style.font.body
                             }
 
                             PlainText {
@@ -629,8 +629,8 @@ Panel {
                                     : strings.t("hero.dataHint")
                                 wrapMode: Text.Wrap
                                 color: root.muted
-                                font.family: Style.font.family
-                                font.pixelSize: Style.font.bodySmall
+                                font.family: Commons.Style.font.family
+                                font.pixelSize: Commons.Style.font.bodySmall
                             }
 
                             PlainText {
@@ -638,13 +638,13 @@ Panel {
                                 visible: root.metadataLoading
                                 text: strings.t("hero.lookup")
                                 color: Commons.Color.accent
-                                font.family: Style.font.family
-                                font.pixelSize: Style.font.caption
+                                font.family: Commons.Style.font.family
+                                font.pixelSize: Commons.Style.font.caption
                             }
 
                             Item {
                                 width: 1
-                                height: Style.space(2)
+                                height: Commons.Style.space(2)
                             }
 
                             PlainText {
@@ -665,8 +665,8 @@ Panel {
                                     return strings.t("state.ready");
                                 }
                                 color: Commons.Color.accent
-                                font.family: Style.font.family
-                                font.pixelSize: Style.font.caption
+                                font.family: Commons.Style.font.family
+                                font.pixelSize: Commons.Style.font.caption
                                 font.letterSpacing: 1.1
                             }
 
@@ -676,8 +676,8 @@ Panel {
                                 text: root.currentTrack ? root.currentTrack.title : ""
                                 elide: Text.ElideRight
                                 color: root.fg
-                                font.family: Style.font.family
-                                font.pixelSize: Style.font.heading
+                                font.family: Commons.Style.font.family
+                                font.pixelSize: Commons.Style.font.heading
                             }
                         }
                     }
@@ -686,13 +686,13 @@ Panel {
                     Column {
                         visible: root.ripping
                         width: parent.width
-                        spacing: Style.space(6)
+                        spacing: Commons.Style.space(6)
 
                         Rectangle {
                             width: parent.width
-                            height: Style.space(5)
+                            height: Commons.Style.space(5)
                             radius: height / 2
-                            color: Util.alpha(Commons.Color.foreground, 0.14)
+                            color: Commons.Util.alpha(Commons.Color.foreground, 0.14)
 
                             Rectangle {
                                 anchors.left: parent.left
@@ -712,7 +712,7 @@ Panel {
 
                                 Behavior on width {
                                     NumberAnimation {
-                                        duration: Style.duration(220)
+                                        duration: Commons.Style.duration(220)
                                         easing.type: Easing.OutCubic
                                     }
                                 }
@@ -721,15 +721,15 @@ Panel {
 
                         Item {
                             width: parent.width
-                            height: Style.space(16)
+                            height: Commons.Style.space(16)
 
                             PlainText {
-                                width: parent.width - Style.space(48)
+                                width: parent.width - Commons.Style.space(48)
                                 elide: Text.ElideRight
                                 text: root.ripDetailText
                                 color: root.muted
-                                font.family: Style.font.family
-                                font.pixelSize: Style.font.caption
+                                font.family: Commons.Style.font.family
+                                font.pixelSize: Commons.Style.font.caption
                             }
 
                             PlainText {
@@ -738,8 +738,8 @@ Panel {
                                     ? root.ripInfo.progress + "%"
                                     : "…"
                                 color: Commons.Color.accent
-                                font.family: Style.font.family
-                                font.pixelSize: Style.font.caption
+                                font.family: Commons.Style.font.family
+                                font.pixelSize: Commons.Style.font.caption
                                 font.bold: true
                             }
                         }
@@ -749,7 +749,7 @@ Panel {
                     Column {
                         visible: root.audio && !root.ripping
                         width: parent.width
-                        spacing: Style.space(2)
+                        spacing: Commons.Style.space(2)
 
                         DeckSlider {
                             width: parent.width
@@ -764,27 +764,27 @@ Panel {
 
                         Item {
                             width: parent.width
-                            height: Style.space(18)
+                            height: Commons.Style.space(18)
 
                             PlainText {
                                 id: elapsedLabel
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: Model.timeLabel(root.deckState.position)
                                 color: root.muted
-                                font.family: Style.font.family
-                                font.pixelSize: Style.font.caption
+                                font.family: Commons.Style.font.family
+                                font.pixelSize: Commons.Style.font.caption
                             }
 
                             PlainText {
                                 visible: root.audioQualityText !== ""
                                 anchors.centerIn: parent
-                                width: Math.min(implicitWidth, parent.width - elapsedLabel.implicitWidth - durationLabel.implicitWidth - Style.space(16))
+                                width: Math.min(implicitWidth, parent.width - elapsedLabel.implicitWidth - durationLabel.implicitWidth - Commons.Style.space(16))
                                 horizontalAlignment: Text.AlignHCenter
                                 elide: Text.ElideRight
                                 text: root.audioQualityText
                                 color: Commons.Color.accent
-                                font.family: Style.font.family
-                                font.pixelSize: Style.font.caption
+                                font.family: Commons.Style.font.family
+                                font.pixelSize: Commons.Style.font.caption
                             }
 
                             PlainText {
@@ -793,8 +793,8 @@ Panel {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: Model.timeLabel(root.currentTrack ? root.currentTrack.duration : 0)
                                 color: root.muted
-                                font.family: Style.font.family
-                                font.pixelSize: Style.font.caption
+                                font.family: Commons.Style.font.family
+                                font.pixelSize: Commons.Style.font.caption
                             }
                         }
                     }
@@ -802,37 +802,37 @@ Panel {
                     // --- Transport & Action row ---
                     Item {
                         width: parent.width
-                        height: Style.space(root.audio ? 50 : 38)
+                        height: Commons.Style.space(root.audio ? 50 : 38)
 
                         // Volume percentage readout (no slider; scroll or ↑/↓ adjusts)
                         Rectangle {
                             visible: root.audio
                             anchors.left: parent.left
                             anchors.verticalCenter: parent.verticalCenter
-                            width: volRow.implicitWidth + Style.space(16)
-                            height: Style.space(30)
-                            radius: Style.space(8)
-                            color: Util.alpha(Commons.Color.foreground, 0.05)
+                            width: volRow.implicitWidth + Commons.Style.space(16)
+                            height: Commons.Style.space(30)
+                            radius: Commons.Style.space(8)
+                            color: Commons.Util.alpha(Commons.Color.foreground, 0.05)
                             opacity: root.ripping ? 0.35 : 1
 
                             Row {
                                 id: volRow
                                 anchors.centerIn: parent
-                                spacing: Style.space(5)
+                                spacing: Commons.Style.space(5)
 
                                 PlainText {
                                     text: root.volumePercent === 0 ? "󰝟" : root.volumePercent < 50 ? "󰖀" : "󰕾"
                                     color: root.muted
-                                    font.family: Style.font.family
-                                    font.pixelSize: Style.font.bodySmall
+                                    font.family: Commons.Style.font.family
+                                    font.pixelSize: Commons.Style.font.bodySmall
                                     anchors.verticalCenter: parent.verticalCenter
                                 }
 
                                 PlainText {
                                     text: strings.t("controls.volume").arg(root.volumePercent)
                                     color: root.fg
-                                    font.family: Style.font.family
-                                    font.pixelSize: Style.font.bodySmall
+                                    font.family: Commons.Style.font.family
+                                    font.pixelSize: Commons.Style.font.bodySmall
                                     anchors.verticalCenter: parent.verticalCenter
                                 }
                             }
@@ -850,7 +850,7 @@ Panel {
                         Row {
                             visible: root.audio
                             anchors.centerIn: parent
-                            spacing: Style.space(8)
+                            spacing: Commons.Style.space(8)
 
                             DeckButton {
                                 text: "󰒮"
@@ -882,7 +882,7 @@ Panel {
                             visible: !root.audio
                             anchors.left: parent.left
                             anchors.verticalCenter: parent.verticalCenter
-                            spacing: Style.space(8)
+                            spacing: Commons.Style.space(8)
 
                             DeckButton {
                                 visible: root.hasDisc
@@ -909,7 +909,7 @@ Panel {
                         Row {
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
-                            spacing: Style.space(6)
+                            spacing: Commons.Style.space(6)
 
                             DeckButton {
                                 visible: root.audio || root.ripping
@@ -942,31 +942,31 @@ Panel {
                     Rectangle {
                         visible: root.showRipOutcome && (root.ripInfo.state === "done" || root.ripInfo.state === "cancelled")
                         width: parent.width
-                        height: outcomeRow.implicitHeight + Style.space(16)
-                        radius: Style.space(8)
-                        color: Util.alpha(Commons.Color.accent, 0.10)
+                        height: outcomeRow.implicitHeight + Commons.Style.space(16)
+                        radius: Commons.Style.space(8)
+                        color: Commons.Util.alpha(Commons.Color.accent, 0.10)
 
                         Item {
                             id: outcomeRow
                             anchors.left: parent.left
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
-                            anchors.margins: Style.space(10)
+                            anchors.margins: Commons.Style.space(10)
                             implicitHeight: Math.max(outcomeText.implicitHeight, openRipBtn.implicitHeight)
 
                             PlainText {
                                 id: outcomeText
                                 anchors.left: parent.left
                                 anchors.right: openRipBtn.visible ? openRipBtn.left : parent.right
-                                anchors.rightMargin: Style.space(8)
+                                anchors.rightMargin: Commons.Style.space(8)
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: root.ripInfo.state === "done"
                                     ? strings.t("rip.saved").arg(root.ripOutputShort)
                                     : strings.t("rip.cancelled")
                                 elide: Text.ElideMiddle
                                 color: root.fg
-                                font.family: Style.font.family
-                                font.pixelSize: Style.font.bodySmall
+                                font.family: Commons.Style.font.family
+                                font.pixelSize: Commons.Style.font.bodySmall
                             }
 
                             DeckButton {
@@ -975,7 +975,7 @@ Panel {
                                 anchors.right: parent.right
                                 anchors.verticalCenter: parent.verticalCenter
                                 compact: true
-                                implicitHeight: Style.space(28)
+                                implicitHeight: Commons.Style.space(28)
                                 text: strings.t("rip.openFolder")
                                 onClicked: {
                                     root.command("open-rips", root.ripInfo.outputDir);
@@ -989,7 +989,7 @@ Panel {
                     Column {
                         visible: root.fixCommand !== "" || root.missingCommand !== ""
                         width: parent.width
-                        spacing: Style.space(8)
+                        spacing: Commons.Style.space(8)
 
                         CopyCard {
                             visible: root.fixCommand !== ""
@@ -1015,15 +1015,15 @@ Panel {
                         text: root.effectiveError
                         wrapMode: Text.Wrap
                         color: Commons.Color.urgent
-                        font.family: Style.font.family
-                        font.pixelSize: Style.font.bodySmall
+                        font.family: Commons.Style.font.family
+                        font.pixelSize: Commons.Style.font.bodySmall
                     }
 
                     // --- Collapsible Diagnostics & Rip Log (always toggleable with L or click) ---
                     Column {
                         visible: root.logExpanded
                         width: parent.width
-                        spacing: Style.space(6)
+                        spacing: Commons.Style.space(6)
 
                         PanelSeparator {
                             foreground: root.fg
@@ -1032,20 +1032,20 @@ Panel {
                         PlainText {
                             text: strings.t("rip.logTitle")
                             color: root.muted
-                            font.family: Style.font.family
-                            font.pixelSize: Style.font.caption
+                            font.family: Commons.Style.font.family
+                            font.pixelSize: Commons.Style.font.caption
                             font.letterSpacing: 1.4
                         }
 
                         Rectangle {
                             width: parent.width
-                            height: Math.min(Style.space(150), Math.max(Style.space(52), logContent.implicitHeight + Style.space(16)))
-                            radius: Style.space(7)
-                            color: Util.alpha(Commons.Color.foreground, 0.05)
+                            height: Math.min(Commons.Style.space(150), Math.max(Commons.Style.space(52), logContent.implicitHeight + Commons.Style.space(16)))
+                            radius: Commons.Style.space(7)
+                            color: Commons.Util.alpha(Commons.Color.foreground, 0.05)
 
                             Flickable {
                                 anchors.fill: parent
-                                anchors.margins: Style.space(8)
+                                anchors.margins: Commons.Style.space(8)
                                 contentWidth: width
                                 contentHeight: logContent.implicitHeight
                                 clip: true
@@ -1055,8 +1055,8 @@ Panel {
                                     width: parent.width
                                     text: root.diagnosticLog.join("\n")
                                     color: root.muted
-                                    font.family: Style.font.family
-                                    font.pixelSize: Style.font.caption
+                                    font.family: Commons.Style.font.family
+                                    font.pixelSize: Commons.Style.font.caption
                                     wrapMode: Text.WrapAnywhere
                                 }
                             }
@@ -1072,13 +1072,13 @@ Panel {
                     Item {
                         visible: root.audio
                         width: parent.width
-                        height: Style.space(16)
+                        height: Commons.Style.space(16)
 
                         PlainText {
                             text: strings.t("tracks.heading")
                             color: root.muted
-                            font.family: Style.font.family
-                            font.pixelSize: Style.font.caption
+                            font.family: Commons.Style.font.family
+                            font.pixelSize: Commons.Style.font.caption
                             font.letterSpacing: 1.4
                         }
 
@@ -1086,12 +1086,12 @@ Panel {
                             anchors.right: parent.right
                             text: strings.t("rip.log") + (root.logExpanded ? " ▾" : " ▸")
                             color: root.logExpanded ? Commons.Color.accent : root.muted
-                            font.family: Style.font.family
-                            font.pixelSize: Style.font.caption
+                            font.family: Commons.Style.font.family
+                            font.pixelSize: Commons.Style.font.caption
 
                             MouseArea {
                                 anchors.fill: parent
-                                anchors.margins: -Style.space(4)
+                                anchors.margins: -Commons.Style.space(4)
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: root.logExpanded = !root.logExpanded
                             }
@@ -1103,7 +1103,7 @@ Panel {
 
                         visible: root.audio
                         width: parent.width
-                        height: Math.min(Style.space(180), count * Style.space(36))
+                        height: Math.min(Commons.Style.space(180), count * Commons.Style.space(36))
                         model: root.tracks
                         clip: true
                         boundsBehavior: Flickable.StopAtBounds
@@ -1121,16 +1121,16 @@ Panel {
                             readonly property bool highlighted: playingRow || rippingActiveRow
 
                             width: trackList.width
-                            height: Style.space(36)
-                            radius: Style.space(7)
+                            height: Commons.Style.space(36)
+                            radius: Commons.Style.space(7)
                             color: highlighted
-                                ? Util.alpha(Commons.Color.accent, 0.17)
+                                ? Commons.Util.alpha(Commons.Color.accent, 0.17)
                                 : trackMouse.containsMouse && !root.ripping
-                                    ? Util.alpha(root.fg, 0.07)
+                                    ? Commons.Util.alpha(root.fg, 0.07)
                                     : "transparent"
 
                             PlainText {
-                                x: Style.space(12)
+                                x: Commons.Style.space(12)
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: row.rippingActiveRow
                                     ? "⟳"
@@ -1140,31 +1140,31 @@ Panel {
                                             ? "♫"
                                             : String(row.modelData.number).padStart(2, "0")
                                 color: row.highlighted || row.rippingDoneRow ? Commons.Color.accent : root.muted
-                                font.family: Style.font.family
-                                font.pixelSize: Style.font.body
+                                font.family: Commons.Style.font.family
+                                font.pixelSize: Commons.Style.font.body
                             }
 
                             PlainText {
-                                x: Style.space(48)
-                                width: parent.width - Style.space(116)
+                                x: Commons.Style.space(48)
+                                width: parent.width - Commons.Style.space(116)
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: row.modelData.title + (row.modelData.audio ? "" : strings.t("tracks.dataSuffix"))
                                 elide: Text.ElideRight
                                 color: row.highlighted ? Commons.Color.accent : root.fg
-                                font.family: Style.font.family
-                                font.pixelSize: Style.font.body
+                                font.family: Commons.Style.font.family
+                                font.pixelSize: Commons.Style.font.body
                             }
 
                             PlainText {
                                 anchors.right: parent.right
-                                anchors.rightMargin: Style.space(12)
+                                anchors.rightMargin: Commons.Style.space(12)
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: row.rippingActiveRow
                                     ? root.ripInfo.trackProgress + "%"
                                     : Model.timeLabel(row.modelData.duration)
                                 color: row.highlighted ? Commons.Color.accent : root.muted
-                                font.family: Style.font.family
-                                font.pixelSize: Style.font.bodySmall
+                                font.family: Commons.Style.font.family
+                                font.pixelSize: Commons.Style.font.bodySmall
                             }
 
                             MouseArea {
@@ -1182,21 +1182,21 @@ Panel {
                     // --- Keyboard hint footer ---
                     Item {
                         width: parent.width
-                        height: Style.space(18)
+                        height: Commons.Style.space(18)
 
                         PlainText {
                             text: root.audio ? strings.t("footer.audio") : strings.t("footer.idle")
                             color: root.muted
-                            font.family: Style.font.family
-                            font.pixelSize: Style.font.caption
+                            font.family: Commons.Style.font.family
+                            font.pixelSize: Commons.Style.font.caption
                         }
 
                         PlainText {
                             anchors.right: parent.right
                             text: strings.t("footer.esc")
                             color: root.muted
-                            font.family: Style.font.family
-                            font.pixelSize: Style.font.caption
+                            font.family: Commons.Style.font.family
+                            font.pixelSize: Commons.Style.font.caption
                         }
                     }
                 }
@@ -1212,45 +1212,45 @@ Panel {
         property string tag: ""
         readonly property bool copied: root.copiedTag === tag
 
-        spacing: Style.space(4)
+        spacing: Commons.Style.space(4)
 
         PlainText {
             width: card.width
             text: card.label
             color: root.muted
-            font.family: Style.font.family
-            font.pixelSize: Style.font.caption
+            font.family: Commons.Style.font.family
+            font.pixelSize: Commons.Style.font.caption
             wrapMode: Text.Wrap
         }
 
         Rectangle {
             width: card.width
-            height: Style.space(32)
-            radius: Style.space(7)
-            color: cardMouse.containsMouse ? Util.alpha(Commons.Color.foreground, 0.11) : Util.alpha(Commons.Color.foreground, 0.06)
+            height: Commons.Style.space(32)
+            radius: Commons.Style.space(7)
+            color: cardMouse.containsMouse ? Commons.Util.alpha(Commons.Color.foreground, 0.11) : Commons.Util.alpha(Commons.Color.foreground, 0.06)
 
             PlainText {
                 anchors.left: parent.left
                 anchors.right: copyHint.left
                 anchors.verticalCenter: parent.verticalCenter
-                anchors.leftMargin: Style.space(10)
-                anchors.rightMargin: Style.space(8)
+                anchors.leftMargin: Commons.Style.space(10)
+                anchors.rightMargin: Commons.Style.space(8)
                 text: card.cmd
                 elide: Text.ElideRight
                 color: root.fg
-                font.family: Style.font.family
-                font.pixelSize: Style.font.caption
+                font.family: Commons.Style.font.family
+                font.pixelSize: Commons.Style.font.caption
             }
 
             PlainText {
                 id: copyHint
                 anchors.right: parent.right
-                anchors.rightMargin: Style.space(10)
+                anchors.rightMargin: Commons.Style.space(10)
                 anchors.verticalCenter: parent.verticalCenter
                 text: card.copied ? "✓ " + strings.t("alerts.copied") : strings.t("alerts.copy")
                 color: card.copied ? Commons.Color.accent : root.muted
-                font.family: Style.font.family
-                font.pixelSize: Style.font.caption
+                font.family: Commons.Style.font.family
+                font.pixelSize: Commons.Style.font.caption
             }
 
             MouseArea {
