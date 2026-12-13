@@ -12,7 +12,9 @@ function defaultDeckState() {
         slotLoading: false,
         writable: false,
         opticalGroup: false,
+        drives: [],
         kind: "none",
+        videoFormat: "",
         status: "disconnected",
         title: "",
         artist: "",
@@ -34,6 +36,29 @@ function defaultDeckState() {
         audioInfo: null,
         needsOpticalGroup: false,
         musicbrainz: true,
+        config: {
+            selectedDrive: "",
+            audioPlayer: "mpv",
+            videoPlayer: "auto",
+            ripTool: "auto",
+            ripDir: "",
+            musicbrainz: true
+        },
+        audioPlayers: [
+            { id: "mpv", label: "mpv", binary: "mpv", integrated: true, installed: true }
+        ],
+        videoPlayers: [
+            { id: "vlc", label: "VLC", binary: "vlc", installed: true },
+            { id: "mpv", label: "mpv", binary: "mpv", installed: true }
+        ],
+        ripTools: [
+            { id: "auto", label: "Auto", installed: true },
+            { id: "whipper", label: "whipper", installed: true },
+            { id: "abcde", label: "abcde", installed: false },
+            { id: "cdparanoia", label: "cdparanoia + flac", installed: true }
+        ],
+        folderPicker: "",
+        playerLog: [],
         missing: { play: [], rip: [] },
         rip: {
             state: "idle",
@@ -48,6 +73,7 @@ function defaultDeckState() {
             endedAt: 0,
             lastRipDir: "",
             ripDir: "",
+            tool: "",
             log: []
         }
     };
@@ -133,7 +159,34 @@ function errorFixKind(errorText) {
     return "";
 }
 
-function diagnosticLines(state, emptyRipMessage) {
+function playerLabel(list, id, fallback) {
+    var items = Array.isArray(list) ? list : [];
+    var target = String(id || "").toLowerCase();
+    for (var i = 0; i < items.length; i++) {
+        if (String(items[i].id || "").toLowerCase() === target)
+            return String(items[i].label || items[i].id || fallback || "");
+    }
+    return String(fallback || id || "");
+}
+
+function preferredVideoPlayer(state) {
+    var players = (state && Array.isArray(state.videoPlayers)) ? state.videoPlayers : [];
+    var cfg = (state && state.config) ? state.config : {};
+    var wanted = String(cfg.videoPlayer || "auto").toLowerCase();
+    if (wanted !== "auto") {
+        for (var i = 0; i < players.length; i++) {
+            if (players[i].id === wanted)
+                return players[i];
+        }
+    }
+    for (var j = 0; j < players.length; j++) {
+        if (players[j].installed)
+            return players[j];
+    }
+    return players.length > 0 ? players[0] : { id: "vlc", label: "VLC", installed: false };
+}
+
+function playbackLogLines(state, emptyPlayerMessage) {
     var lines = [];
     if (!state || !state.present) {
         lines.push("Drive: not connected");
@@ -142,6 +195,11 @@ function diagnosticLines(state, emptyRipMessage) {
         var bus = state.transport ? ", " + String(state.transport).toUpperCase() : "";
         lines.push("Drive: " + (state.model || "Optical drive") + " (" + state.path + ", " + mode + bus + ")");
     }
+    var cfg = (state && state.config) ? state.config : {};
+    var audioId = cfg.audioPlayer || "mpv";
+    lines.push("Player: " + playerLabel(state && state.audioPlayers, audioId, audioId) + (audioId === "mpv" ? " (built-in)" : " (external)"));
+    if (state && state.kind === "video")
+        lines.push("Video disc: " + String(state.videoFormat || "dvd").toUpperCase());
     if (state && state.discId)
         lines.push("DiscID: " + state.discId);
     if (state && state.metadataStatus && state.metadataStatus !== "idle")
@@ -151,6 +209,30 @@ function diagnosticLines(state, emptyRipMessage) {
     if (state && state.audioInfo && state.audioInfo.summary)
         lines.push("Audio: " + state.audioInfo.summary);
 
+    var pLog = (state && Array.isArray(state.playerLog)) ? state.playerLog : [];
+    if (pLog.length > 0) {
+        lines.push("─── Player output ───");
+        for (var i = 0; i < pLog.length; i++)
+            lines.push(String(pLog[i]));
+    } else if (emptyPlayerMessage) {
+        lines.push(emptyPlayerMessage);
+    }
+    return lines;
+}
+
+function ripLogLines(state, emptyRipMessage) {
+    var ripLog = state && state.rip && Array.isArray(state.rip.log) ? state.rip.log : [];
+    if (ripLog.length > 0) {
+        var out = [];
+        for (var i = 0; i < ripLog.length; i++)
+            out.push(String(ripLog[i]));
+        return out;
+    }
+    return emptyRipMessage ? [String(emptyRipMessage)] : [];
+}
+
+function diagnosticLines(state, emptyRipMessage) {
+    var lines = playbackLogLines(state, "");
     var ripLog = state && state.rip && Array.isArray(state.rip.log) ? state.rip.log : [];
     if (ripLog.length > 0) {
         lines.push("─── Rip log ───");
@@ -164,6 +246,24 @@ function diagnosticLines(state, emptyRipMessage) {
 
 function previewDeckState(preset) {
     var base = defaultDeckState();
+    base.audioPlayers = [
+        { id: "mpv", label: "mpv", binary: "mpv", integrated: true, installed: true },
+        { id: "vlc", label: "VLC", binary: "vlc", integrated: false, installed: true },
+        { id: "celluloid", label: "Celluloid", binary: "celluloid", integrated: false, installed: false },
+        { id: "audacious", label: "Audacious", binary: "audacious", integrated: false, installed: false }
+    ];
+    base.videoPlayers = [
+        { id: "vlc", label: "VLC", binary: "vlc", installed: true },
+        { id: "mpv", label: "mpv", binary: "mpv", installed: true },
+        { id: "celluloid", label: "Celluloid", binary: "celluloid", installed: false },
+        { id: "haruna", label: "Haruna", binary: "haruna", installed: false }
+    ];
+    base.ripTools = [
+        { id: "auto", label: "Auto", installed: true },
+        { id: "whipper", label: "whipper", installed: true },
+        { id: "abcde", label: "abcde", installed: false },
+        { id: "cdparanoia", label: "cdparanoia + flac", installed: true }
+    ];
     if (preset === "nodrive")
         return base;
 
@@ -174,9 +274,26 @@ function previewDeckState(preset) {
     base.slotLoading = true;
     base.writable = true;
     base.opticalGroup = true;
+    base.drives = [
+        { path: "/dev/sr0", model: "Apple SuperDrive", transport: "usb", slotLoading: true, hasMedia: preset !== "empty", writable: true }
+    ];
+    if (preset === "multidrive" || preset === "settings") {
+        base.drives.push(
+            { path: "/dev/sr1", model: "Pioneer BDR-XD08", transport: "usb", slotLoading: false, hasMedia: false, writable: true }
+        );
+    }
 
     if (preset === "empty") {
         base.status = "empty";
+        return base;
+    }
+
+    if (preset === "video") {
+        base.status = "ready";
+        base.kind = "video";
+        base.videoFormat = "dvd";
+        base.title = "THE MATRIX";
+        base.mountpoint = "/run/media/user/THE_MATRIX";
         return base;
     }
 
@@ -218,6 +335,7 @@ function previewDeckState(preset) {
             endedAt: 0,
             lastRipDir: "",
             ripDir: "/home/user/Music/rips",
+            tool: "whipper",
             log: [
                 "$ whipper cd -d /dev/sr0 rip --unknown",
                 "Reading track 1 of 5 ... 100%",
