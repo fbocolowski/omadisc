@@ -43,6 +43,7 @@ Panel {
     property string installHintPkg: ""
     property string ripDirDraft: ""
     property bool ripDirJustSaved: false
+    readonly property bool ripDirDirty: ripDirDraft !== "" && ripDirDraft !== effectiveRipDirDisplay
 
     onPreviewPresetChanged: {
         if (previewPreset !== "") {
@@ -75,7 +76,7 @@ Panel {
     readonly property var deckConfig: (deckState && deckState.config) ? deckState.config : Model.defaultDeckState().config
     readonly property string selectedDriveSetting: String(deckConfig.selectedDrive || "")
     readonly property string audioPlayerId: String(deckConfig.audioPlayer || "mpv")
-    readonly property string videoPlayerId: String(deckConfig.videoPlayer || "auto")
+    readonly property string videoPlayerId: String(deckConfig.videoPlayer || "mpv")
     readonly property string ripToolId: String(deckConfig.ripTool || "auto")
     readonly property bool musicbrainzActive: deckConfig.musicbrainz !== undefined ? !!deckConfig.musicbrainz : shellMusicbrainzDefault
     readonly property string configuredRipDir: {
@@ -88,7 +89,7 @@ Panel {
         if (configuredRipDir !== "")
             return Model.shortenHome(configuredRipDir, homeDir);
         var fallback = ripInfo.ripDir || "";
-        return fallback !== "" ? Model.shortenHome(fallback, homeDir) : "~/Music/rips";
+        return fallback !== "" ? Model.shortenHome(fallback, homeDir) : "~/Music";
     }
 
     onEffectiveRipDirDisplayChanged: {
@@ -119,7 +120,7 @@ Panel {
     readonly property bool integratedAudioPlayer: audioPlayerId === "mpv"
     readonly property string audioPlayerLabel: Model.playerLabel(audioPlayers, audioPlayerId, audioPlayerId)
     readonly property var preferredVideoPlayerObj: Model.preferredVideoPlayer(deckState)
-    readonly property string preferredVideoPlayerLabel: String(preferredVideoPlayerObj.label || "VLC")
+    readonly property string preferredVideoPlayerLabel: String(preferredVideoPlayerObj.label || "mpv")
     readonly property bool hasAnyVideoPlayer: {
         for (let i = 0; i < videoPlayers.length; i++) {
             if (videoPlayers[i].installed)
@@ -294,7 +295,7 @@ Panel {
 
     function saveRipDir() {
         var cleaned = String(ripDirDraft || "").trim();
-        if (cleaned === "~/Music/rips" || cleaned === (homeDir + "/Music/rips"))
+        if (cleaned === "~/Music" || cleaned === (homeDir + "/Music"))
             cleaned = "";
         updateConfig({ "ripDir": cleaned });
         ripDirJustSaved = true;
@@ -1204,53 +1205,15 @@ Panel {
                             }
                         }
 
-                        // --- Video disc player chooser chips (VLC, mpv, Celluloid, Haruna, ...) ---
-                        Column {
-                            visible: root.video
+                        // --- Notice if no compatible video player is installed ---
+                        PlainText {
+                            visible: root.video && !root.hasAnyVideoPlayer
                             width: parent.width
-                            spacing: Commons.Style.space(6)
-
-                            PlainText {
-                                text: strings.t("video.choosePlayer")
-                                color: root.muted
-                                font.family: Commons.Style.font.family
-                                font.pixelSize: Commons.Style.font.caption
-                                font.letterSpacing: 1.4
-                            }
-
-                            Flow {
-                                width: parent.width
-                                spacing: Commons.Style.space(6)
-
-                                Repeater {
-                                    model: root.videoPlayers
-
-                                    delegate: SettingChip {
-                                        required property var modelData
-                                        label: modelData.label
-                                        selected: modelData.id === root.preferredVideoPlayerObj.id && !!modelData.installed
-                                        available: !!modelData.installed
-                                        onClicked: {
-                                            if (modelData.installed) {
-                                                root.command("open-video", modelData.id);
-                                                root.close();
-                                            } else {
-                                                root.installHintPkg = modelData.binary || modelData.id;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            PlainText {
-                                visible: !root.hasAnyVideoPlayer
-                                width: parent.width
-                                text: strings.t("video.noPlayers")
-                                wrapMode: Text.Wrap
-                                color: Commons.Color.urgent
-                                font.family: Commons.Style.font.family
-                                font.pixelSize: Commons.Style.font.bodySmall
-                            }
+                            text: strings.t("video.noPlayers")
+                            wrapMode: Text.Wrap
+                            color: Commons.Color.urgent
+                            font.family: Commons.Style.font.family
+                            font.pixelSize: Commons.Style.font.bodySmall
                         }
 
                         // --- Alerts & CopyCards (Playback tab) ---
@@ -1969,13 +1932,6 @@ Panel {
                                 width: parent.width
                                 spacing: Commons.Style.space(6)
 
-                                SettingChip {
-                                    label: strings.t("settings.auto")
-                                    selected: root.videoPlayerId === "auto"
-                                    available: true
-                                    onClicked: root.updateConfig({ "videoPlayer": "auto" })
-                                }
-
                                 Repeater {
                                     model: root.videoPlayers
 
@@ -2121,7 +2077,7 @@ Panel {
                                 DeckButton {
                                     id: saveDirBtn
                                     compact: true
-                                    primary: root.ripDirDraft !== root.effectiveRipDirDisplay
+                                    primary: root.ripDirDirty
                                     implicitHeight: Commons.Style.space(34)
                                     text: root.ripDirJustSaved ? "✓ " + strings.t("settings.saved") : strings.t("settings.save")
                                     onClicked: root.saveRipDir()
@@ -2133,22 +2089,12 @@ Panel {
                                 spacing: Commons.Style.space(6)
 
                                 SettingChip {
-                                    label: strings.t("settings.defaultDir") + " (~/Music/rips)"
+                                    label: strings.t("settings.defaultDir") + " (~/Music)"
                                     selected: root.configuredRipDir === ""
                                     available: true
                                     onClicked: {
-                                        root.ripDirDraft = "~/Music/rips";
-                                        root.updateConfig({ "ripDir": "" });
-                                    }
-                                }
-
-                                SettingChip {
-                                    label: "~/Music"
-                                    selected: root.effectiveRipDirDisplay === "~/Music"
-                                    available: true
-                                    onClicked: {
                                         root.ripDirDraft = "~/Music";
-                                        root.updateConfig({ "ripDir": "~/Music" });
+                                        root.updateConfig({ "ripDir": "" });
                                     }
                                 }
 
