@@ -645,14 +645,87 @@ class _DeadlineHTTPResponse(http.client.HTTPResponse):
             self.fp = io.BufferedReader(_DeadlineReader(raw, sock, deadline))
 
 
+def _resolve_host_bounded(host: str, port: int, deadline: float) -> list:
+    """Resolve host:port to getaddrinfo tuples without outliving the monotonic deadline."""
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("Download deadline exceeded")
+    for family in (socket.AF_INET, socket.AF_INET6):
+        try:
+            socket.inet_pton(family, host)
+            return socket.getaddrinfo(
+                host, port, family, socket.SOCK_STREAM, 0, socket.AI_NUMERICHOST
+            )
+        except OSError:
+            continue
+
+    cmd = [
+        sys.executable,
+        str(Path(__file__).resolve()),
+        "resolve",
+        "--",
+        str(host),
+        str(int(port)),
+    ]
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        stdout, _ = proc.communicate(timeout=remaining)
+    except subprocess.TimeoutExpired as exc:
+        proc.kill()
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            pass
+        raise TimeoutError("Download deadline exceeded") from exc
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
+        if proc.stdout is not None:
+            try:
+                proc.stdout.close()
+            except OSError:
+                pass
+
+    if time.monotonic() > deadline:
+        raise TimeoutError("Download deadline exceeded")
+    if proc.returncode != 0:
+        raise socket.gaierror(f"Could not resolve {host}")
+    try:
+        items = json.loads(stdout[:65536].decode("utf-8", "replace"))
+    except (ValueError, json.JSONDecodeError) as exc:
+        raise socket.gaierror(f"Invalid resolver output for {host}") from exc
+    if not isinstance(items, list) or not items:
+        raise socket.gaierror(f"Could not resolve {host}")
+
+    result = []
+    for item in items[:32]:
+        if isinstance(item, list) and len(item) == 5 and isinstance(item[4], list):
+            result.append(
+                (int(item[0]), int(item[1]), int(item[2]), str(item[3]), tuple(item[4]))
+            )
+    if not result:
+        raise socket.gaierror(f"Could not resolve {host}")
+    return result
+
+
 class _DeadlineHTTPSConnection(http.client.HTTPSConnection):
-    """HTTPSConnection enforcing a single monotonic deadline across connect, TLS, headers, and body."""
+    """HTTPSConnection enforcing a single monotonic deadline across DNS, connect, proxy, TLS, headers, and body."""
 
     def __init__(self, host, port=None, *args, deadline: float = None, **kwargs):
         self._deadline = deadline
         super().__init__(host, port, *args, **kwargs)
         if deadline is not None:
             self.response_class = self._make_response
+            self._create_connection = self._deadline_create_connection
 
     def _remaining(self) -> float:
         remaining = self._deadline - time.monotonic()
@@ -665,15 +738,15 @@ class _DeadlineHTTPSConnection(http.client.HTTPSConnection):
             sock, debuglevel=debuglevel, method=method, url=url, deadline=self._deadline
         )
 
-    def _create_connection(
+    def _deadline_create_connection(
         self, address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_address=None
     ):
         if self._deadline is None:
             return socket.create_connection(address, timeout, source_address)
         host, port = address
-        self._remaining()
+        infos = _resolve_host_bounded(host, port, self._deadline)
         last_exc = None
-        for af, socktype, proto, _, sa in socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM):
+        for af, socktype, proto, _, sa in infos:
             remaining = self._remaining()
             sock = None
             try:
@@ -697,9 +770,9 @@ class _DeadlineHTTPSConnection(http.client.HTTPSConnection):
         if self._deadline is None:
             return super().connect()
         self.timeout = min(MB_TIMEOUT, self._remaining())
-        http.client.HTTPConnection.connect(self)
-        server_hostname = self._tunnel_host if self._tunnel_host else self.host
         try:
+            http.client.HTTPConnection.connect(self)
+            server_hostname = self._tunnel_host if self._tunnel_host else self.host
             wrapped = self._context.wrap_socket(
                 self.sock,
                 server_hostname=server_hostname,
@@ -2269,6 +2342,10 @@ def main() -> int:
     sub.add_parser("cancel", help="cancel active rip job")
     sub.add_parser("ack", help="mark finished rip job as seen")
 
+    p_resolve = sub.add_parser("resolve", help=argparse.SUPPRESS)
+    p_resolve.add_argument("host")
+    p_resolve.add_argument("port", type=int)
+
     args = parser.parse_args()
     cmd = args.command or "probe"
     try:
@@ -2287,6 +2364,14 @@ def main() -> int:
             return cmd_cancel()
         if cmd == "ack":
             return cmd_ack()
+        if cmd == "resolve":
+            infos = socket.getaddrinfo(args.host, args.port, 0, socket.SOCK_STREAM)
+            payload = [
+                [int(af), int(st), int(pr), str(cn), list(sa)]
+                for af, st, pr, cn, sa in infos
+            ]
+            print(json.dumps(payload))
+            return EXIT_OK
         raise ValueError(f"Unknown command: {cmd}")
     except (OSError, ValueError, IndexError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))

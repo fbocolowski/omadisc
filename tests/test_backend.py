@@ -704,6 +704,145 @@ class DiscBackendTests(unittest.TestCase):
                     except OSError:
                         pass
 
+    def test_connection_path_dns_and_proxy_connect_enforce_deadline(self):
+        # 1) Verify _DeadlineHTTPSConnection replaces HTTPConnection's _create_connection attribute.
+        conn = backend._DeadlineHTTPSConnection("127.0.0.1", 443, deadline=time.monotonic() + 5.0)
+        self.assertEqual(conn._create_connection, conn._deadline_create_connection)
+        self.assertIsNot(conn._create_connection, socket.create_connection)
+
+        # 2) Verify real subprocess hostname resolution works for localhost.
+        resolved = backend._resolve_host_bounded("localhost", 443, time.monotonic() + 5.0)
+        self.assertTrue(len(resolved) >= 1)
+
+        # 3) Verify stalled DNS resolution aborts at deadline, kills child, and releases workers.
+        spawned_procs = []
+        real_popen = subprocess.Popen
+
+        def slow_resolve_popen(cmd, *args, **kwargs):
+            if "resolve" in cmd and "slow-dns.invalid" in cmd:
+                proc = real_popen(
+                    [sys.executable, "-c", "import time; time.sleep(10)"],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                )
+                spawned_procs.append(proc)
+                return proc
+            return real_popen(cmd, *args, **kwargs)
+
+        with patch.object(backend.subprocess, "Popen", side_effect=slow_resolve_popen):
+            t0 = time.monotonic()
+            with self.assertRaises(TimeoutError):
+                backend._resolve_host_bounded("slow-dns.invalid", 443, time.monotonic() + 0.25)
+            self.assertLess(time.monotonic() - t0, 1.5)
+        self.assertEqual(len(spawned_procs), 1)
+        self.assertIsNotNone(spawned_procs[0].poll())
+
+        # 4) Verify slow proxy CONNECT response aborts at deadline and releases worker slots.
+        stop_proxy = threading.Event()
+        proxy_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        proxy_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        proxy_sock.bind(("127.0.0.1", 0))
+        proxy_sock.listen(16)
+        proxy_port = proxy_sock.getsockname()[1]
+        connect_seen = threading.Event()
+
+        def handle_proxy_client(client):
+            try:
+                client.settimeout(2.0)
+                buf = b""
+                while b"\r\n\r\n" not in buf and len(buf) < 4096:
+                    part = client.recv(1024)
+                    if not part:
+                        return
+                    buf += part
+                if buf.startswith(b"CONNECT "):
+                    connect_seen.set()
+                # Trickle CONNECT response headers 1 byte every 40ms (below socket inactivity timeout).
+                reply = (
+                    b"HTTP/1.1 200 Connection Established\r\n"
+                    + b"".join(f"X-Proxy-{i}: slow\r\n".encode("ascii") for i in range(40))
+                    + b"\r\n"
+                )
+                for idx in range(len(reply)):
+                    if stop_proxy.is_set():
+                        return
+                    client.sendall(reply[idx : idx + 1])
+                    time.sleep(0.04)
+            except OSError:
+                pass
+            finally:
+                try:
+                    client.close()
+                except OSError:
+                    pass
+
+        def accept_proxy():
+            proxy_sock.settimeout(0.2)
+            while not stop_proxy.is_set():
+                try:
+                    c, _ = proxy_sock.accept()
+                except TimeoutError:
+                    continue
+                except OSError:
+                    break
+                threading.Thread(target=handle_proxy_client, args=(c,), daemon=True).start()
+
+        proxy_thread = threading.Thread(target=accept_proxy, daemon=True)
+        proxy_thread.start()
+
+        try:
+            proxy_opener = urllib.request.build_opener(
+                urllib.request.ProxyHandler({"https": f"http://127.0.0.1:{proxy_port}"}),
+                backend._DeadlineHTTPSHandler(),
+                backend._SameHostRedirects(),
+            )
+            resolve_calls = []
+            real_resolve = backend._resolve_host_bounded
+
+            def tracking_resolve(host, port, deadline):
+                resolve_calls.append((host, port))
+                return real_resolve(host, port, deadline)
+
+            with tempfile.TemporaryDirectory(prefix="omadisc-proxy-") as directory:
+                base = Path(directory)
+                with (
+                    patch.object(backend, "MB_CACHE_PATH", base / "musicbrainz.json"),
+                    patch.object(backend, "MB_OPENER", proxy_opener),
+                    patch.object(backend, "_resolve_host_bounded", side_effect=tracking_resolve),
+                    patch.object(backend, "MB_TOTAL_TIMEOUT", 0.3),
+                    patch.object(backend, "MB_LOOKUP_TOTAL_TIMEOUT", 0.35),
+                ):
+                    t0 = time.monotonic()
+                    meta, status, note = backend.fetch_musicbrainz("disc-proxy", expected_tracks=1)
+                    self.assertEqual(meta, {})
+                    self.assertEqual(status, "error")
+                    self.assertIn("timed out", note.lower())
+                    self.assertLess(time.monotonic() - t0, 1.5)
+                    self.assertTrue(connect_seen.is_set())
+                    self.assertIn(("127.0.0.1", proxy_port), resolve_calls)
+
+                    # Occupy both worker slots with stalled proxy CONNECT requests and verify release.
+                    resolver = backend.MetadataResolver(enabled=True, max_workers=2)
+                    t0 = time.monotonic()
+                    self.assertEqual(resolver.get_or_start("disc-p1", 1)[1], "loading")
+                    self.assertEqual(resolver.get_or_start("disc-p2", 1)[1], "loading")
+                    deadline = time.monotonic() + 2.5
+                    while time.monotonic() < deadline:
+                        _, s1, _ = resolver.get_or_start("disc-p1", 1)
+                        _, s2, _ = resolver.get_or_start("disc-p2", 1)
+                        if s1 == "error" and s2 == "error" and resolver._active_workers == 0:
+                            break
+                        time.sleep(0.02)
+                    self.assertEqual(s1, "error")
+                    self.assertEqual(s2, "error")
+                    self.assertEqual(resolver._active_workers, 0)
+                    self.assertEqual(resolver._inflight, set())
+                    self.assertLess(time.monotonic() - t0, 2.0)
+        finally:
+            stop_proxy.set()
+            proxy_sock.close()
+
     def test_i18n_catalog_parity(self):
         i18n_dir = BACKEND_PATH.parent / "i18n"
         en = backend.json.loads((i18n_dir / "en.json").read_text(encoding="utf-8"))
