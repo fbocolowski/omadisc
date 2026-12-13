@@ -294,6 +294,37 @@ function previewDeckState(preset) {
         return base;
     }
 
+    if (preset === "compilation") {
+        base.status = "ready";
+        base.kind = "audio";
+        base.title = "Drive (Original Motion Picture Soundtrack)";
+        base.artist = "Various Artists";
+        base.discId = "preview-va-disc-id";
+        base.metadataStatus = "found";
+        base.tracks = [
+            { number: 1, title: "Nightcall", artist: "Kavinsky", start: 0, duration: 258, audio: true },
+            { number: 2, title: "Under Your Spell", artist: "Desire", start: 258, duration: 232, audio: true },
+            { number: 3, title: "A Real Hero", artist: "College & Electric Youth", start: 490, duration: 267, audio: true },
+            { number: 4, title: "Oh My Love", artist: "Riz Ortolani feat. Katyna Ranieri", start: 757, duration: 170, audio: true },
+            { number: 5, title: "Tick of the Clock", artist: "Chromatics", start: 927, duration: 288, audio: true }
+        ];
+        base.total = 1215;
+        base.playing = true;
+        base.loaded = true;
+        base.track = 0;
+        base.position = 42;
+        base.volume = 80;
+        base.audioInfo = {
+            codec: "CDDA PCM",
+            bits: 16,
+            sampleRate: 44100,
+            channels: 2,
+            bitrateKbps: 1411,
+            summary: "CDDA PCM · 16-bit / 44.1 kHz · 1411 kbps"
+        };
+        return base;
+    }
+
     if (preset === "data") {
         base.status = "ready";
         base.kind = "data";

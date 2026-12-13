@@ -227,8 +227,10 @@ Panel {
     readonly property string tooltipSummary: {
         if (ripping)
             return barSummary;
-        if (playing && currentTrack)
-            return currentTrack.title + (deckState.artist ? " — " + deckState.artist : "");
+        if (playing && currentTrack) {
+            var trackArt = String(currentTrack.artist || deckState.artist || "").trim();
+            return currentTrack.title + (trackArt !== "" ? " — " + trackArt : "");
+        }
         return heroTitle;
     }
 
@@ -942,6 +944,17 @@ Panel {
                                     font.family: Commons.Style.font.family
                                     font.pixelSize: Commons.Style.font.heading
                                 }
+
+                                PlainText {
+                                    readonly property string curTrackArtist: root.currentTrack ? String(root.currentTrack.artist || "").trim() : ""
+                                    visible: root.audio && !root.ripping && curTrackArtist !== "" && curTrackArtist.toLowerCase() !== String(root.deckState.artist || "").trim().toLowerCase()
+                                    width: parent.width
+                                    text: curTrackArtist
+                                    elide: Text.ElideRight
+                                    color: Commons.Util.alpha(root.fg, 0.50)
+                                    font.family: Commons.Style.font.family
+                                    font.pixelSize: Commons.Style.font.bodySmall
+                                }
                             }
                         }
 
@@ -1380,6 +1393,8 @@ Panel {
                                 readonly property bool rippingActiveRow: root.ripping && root.ripInfo.track === row.modelData.number
                                 readonly property bool rippingDoneRow: root.ripping && root.ripInfo.track > row.modelData.number && row.modelData.audio
                                 readonly property bool highlighted: playingRow || rippingActiveRow
+                                readonly property string trackArtist: String(row.modelData.artist || "").trim()
+                                readonly property bool showTrackArtist: trackArtist !== "" && trackArtist.toLowerCase() !== String(root.deckState.artist || "").trim().toLowerCase()
 
                                 width: trackList.width
                                 height: Commons.Style.space(36)
@@ -1405,15 +1420,36 @@ Panel {
                                     font.pixelSize: Commons.Style.font.body
                                 }
 
-                                PlainText {
+                                Row {
                                     x: Commons.Style.space(48)
                                     width: parent.width - Commons.Style.space(116)
                                     anchors.verticalCenter: parent.verticalCenter
-                                    text: row.modelData.title + (row.modelData.audio ? "" : strings.t("tracks.dataSuffix"))
-                                    elide: Text.ElideRight
-                                    color: row.highlighted ? Commons.Color.accent : root.fg
-                                    font.family: Commons.Style.font.family
-                                    font.pixelSize: Commons.Style.font.body
+                                    spacing: Commons.Style.space(6)
+                                    clip: true
+
+                                    PlainText {
+                                        id: trackTitleLabel
+                                        width: row.showTrackArtist
+                                            ? Math.min(implicitWidth, parent.width * 0.62)
+                                            : parent.width
+                                        text: row.modelData.title + (row.modelData.audio ? "" : strings.t("tracks.dataSuffix"))
+                                        elide: Text.ElideRight
+                                        color: row.highlighted ? Commons.Color.accent : root.fg
+                                        font.family: Commons.Style.font.family
+                                        font.pixelSize: Commons.Style.font.body
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+
+                                    PlainText {
+                                        visible: row.showTrackArtist
+                                        width: Math.max(0, parent.width - trackTitleLabel.width - parent.spacing)
+                                        text: "· " + row.trackArtist
+                                        elide: Text.ElideRight
+                                        color: Commons.Util.alpha(root.fg, 0.45)
+                                        font.family: Commons.Style.font.family
+                                        font.pixelSize: Commons.Style.font.bodySmall
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
                                 }
 
                                 PlainText {

@@ -87,8 +87,8 @@ class DiscBackendTests(unittest.TestCase):
                         {
                             "discs": [{"id": "target-disc"}],
                             "tracks": [
-                                {"title": "One More Time"},
-                                {"title": "Aerodynamic"},
+                                {"title": "One More Time", "artist-credit": [{"name": "Daft Punk"}]},
+                                {"title": "Aerodynamic", "recording": {"artist-credit": [{"name": "Daft Punk"}, {"name": "Romanthony", "joinphrase": ""}]}},
                             ],
                         },
                     ],
@@ -101,6 +101,7 @@ class DiscBackendTests(unittest.TestCase):
         self.assertEqual(parsed["album"], "Discovery Extra")
         self.assertEqual(parsed["artist"], "Daft Punk & Guests")
         self.assertEqual(parsed["titles"], ["One More Time", "Aerodynamic"])
+        self.assertEqual(parsed["trackArtists"], ["Daft Punk", "Daft PunkRomanthony"])
 
         parsed["coverPath"] = "/tmp/fake-cover.jpg"
         state = {
@@ -118,6 +119,7 @@ class DiscBackendTests(unittest.TestCase):
         self.assertEqual(enriched["artist"], "Daft Punk & Guests")
         self.assertEqual(enriched["coverPath"], "/tmp/fake-cover.jpg")
         self.assertEqual([t["title"] for t in enriched["tracks"]], ["One More Time", "Aerodynamic", "Track 03"])
+        self.assertEqual([t.get("artist", "") for t in enriched["tracks"]], ["Daft Punk", "Daft PunkRomanthony", ""])
 
     def test_slot_loading_detection_and_close_tray_rejected(self):
         self.assertTrue(backend.is_slot_loading_drive("Apple SuperDrive", 0x21FBEF))

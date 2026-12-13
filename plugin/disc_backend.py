@@ -1242,8 +1242,26 @@ def clean_mb_text(value, limit: int = MB_MAX_TITLE) -> str:
     return text[:limit]
 
 
+def _extract_artist_credit(credits) -> str:
+    if not isinstance(credits, list):
+        return ""
+    pieces = []
+    for item in credits[:16]:
+        if isinstance(item, dict):
+            name = item.get("name") or (
+                item.get("artist", {}).get("name")
+                if isinstance(item.get("artist"), dict)
+                else ""
+            )
+            if name:
+                pieces.append(str(name))
+                if item.get("joinphrase"):
+                    pieces.append(str(item["joinphrase"]))
+    return clean_mb_text("".join(pieces))
+
+
 def parse_musicbrainz_payload(payload: dict, expected_tracks: int, disc_id: str = "") -> dict:
-    """Extract releaseId, album title, artist credit, cover availability, and track titles."""
+    """Extract releaseId, album title, artist credit, cover availability, track titles, and per-track artists."""
     if not isinstance(payload, dict):
         return {}
     releases = payload.get("releases")
@@ -1272,51 +1290,48 @@ def parse_musicbrainz_payload(payload: dict, expected_tracks: int, disc_id: str 
     has_front = bool(isinstance(caa, dict) and caa.get("front"))
 
     album = clean_mb_text(chosen.get("title", ""))
-    artist = ""
-    credits = chosen.get("artist-credit")
-    if isinstance(credits, list):
-        pieces = []
-        for item in credits[:16]:
-            if isinstance(item, dict):
-                name = item.get("name") or (
-                    item.get("artist", {}).get("name")
-                    if isinstance(item.get("artist"), dict)
-                    else ""
-                )
-                if name:
-                    pieces.append(str(name))
-                    if item.get("joinphrase"):
-                        pieces.append(str(item["joinphrase"]))
-        artist = clean_mb_text("".join(pieces))
+    artist = _extract_artist_credit(chosen.get("artist-credit"))
 
     titles = []
+    track_artists = []
     media = chosen.get("media")
     if isinstance(media, list):
         fallback_tracks = []
+        fallback_artists = []
         count_matched = []
+        count_matched_artists = []
         for medium in media[:16]:
             if not isinstance(medium, dict):
                 continue
             tracks = medium.get("tracks")
             if not isinstance(tracks, list) or not tracks:
                 continue
-            extracted = [
-                clean_mb_text(t.get("title", ""))
-                for t in tracks[:99]
-                if isinstance(t, dict)
-            ]
+            extracted = []
+            extracted_artists = []
+            for t in tracks[:99]:
+                if not isinstance(t, dict):
+                    continue
+                extracted.append(clean_mb_text(t.get("title", "")))
+                t_artist = _extract_artist_credit(t.get("artist-credit"))
+                if not t_artist and isinstance(t.get("recording"), dict):
+                    t_artist = _extract_artist_credit(t["recording"].get("artist-credit"))
+                extracted_artists.append(t_artist)
             if not fallback_tracks:
                 fallback_tracks = extracted
+                fallback_artists = extracted_artists
             discs = medium.get("discs")
             if disc_id and isinstance(discs, list) and any(
                 isinstance(d, dict) and d.get("id") == disc_id for d in discs
             ):
                 titles = extracted
+                track_artists = extracted_artists
                 break
             if expected_tracks and len(extracted) == expected_tracks and not count_matched:
                 count_matched = extracted
+                count_matched_artists = extracted_artists
         if not titles:
             titles = count_matched or fallback_tracks
+            track_artists = count_matched_artists or fallback_artists
 
     return {
         "releaseId": release_id,
@@ -1324,6 +1339,7 @@ def parse_musicbrainz_payload(payload: dict, expected_tracks: int, disc_id: str 
         "album": album,
         "artist": artist,
         "titles": titles,
+        "trackArtists": track_artists,
     }
 
 
@@ -1398,7 +1414,12 @@ def fetch_musicbrainz(disc_id: str, expected_tracks: int = 0, deadline: float = 
 
     cache = read_json(MB_CACHE_PATH, {})
     cached = cache.get(disc_id)
-    if isinstance(cached, dict) and "titles" in cached and cached.get("releaseId"):
+    if (
+        isinstance(cached, dict)
+        and "titles" in cached
+        and "trackArtists" in cached
+        and cached.get("releaseId")
+    ):
         cover_path = str(cached.get("coverPath") or "")
         if cover_path and not Path(cover_path).is_file():
             cover_path = ""
@@ -1422,6 +1443,7 @@ def fetch_musicbrainz(disc_id: str, expected_tracks: int = 0, deadline: float = 
                 "album": clean_mb_text(cached.get("album", "")),
                 "artist": clean_mb_text(cached.get("artist", "")),
                 "titles": [clean_mb_text(t) for t in list(cached.get("titles") or [])[:99]],
+                "trackArtists": [clean_mb_text(a) for a in list(cached.get("trackArtists") or [])[:99]],
             },
             "found",
             "Loaded from cache",
@@ -1499,7 +1521,8 @@ def apply_musicbrainz_metadata(state: dict, meta: dict) -> dict:
     if meta.get("coverPath"):
         updated["coverPath"] = meta["coverPath"]
     titles = meta.get("titles") or []
-    if titles and updated.get("tracks"):
+    track_artists = meta.get("trackArtists") or []
+    if (titles or track_artists) and updated.get("tracks"):
         new_tracks = []
         audio_idx = 0
         for track in updated["tracks"]:
@@ -1507,6 +1530,8 @@ def apply_musicbrainz_metadata(state: dict, meta: dict) -> dict:
             if item.get("audio"):
                 if audio_idx < len(titles) and titles[audio_idx]:
                     item["title"] = titles[audio_idx]
+                if audio_idx < len(track_artists) and track_artists[audio_idx]:
+                    item["artist"] = track_artists[audio_idx]
                 audio_idx += 1
             new_tracks.append(item)
         updated["tracks"] = new_tracks
@@ -2068,6 +2093,7 @@ def run_fast_rip(runner: RipRunner, device: str, out_root: Path, state: dict) ->
             trackPhase="verifying",
             trackProgress=50,
         )
+        t_artist = str(track.get("artist") or artist or "")
         flac_cmd = [
             "flac", "--best", "--silent", "-f",
             f"-T=TITLE={t_title}",
@@ -2075,8 +2101,10 @@ def run_fast_rip(runner: RipRunner, device: str, out_root: Path, state: dict) ->
             f"-T=TRACKNUMBER={t_num:02d}",
             f"-T=TRACKTOTAL={total:02d}",
         ]
+        if t_artist:
+            flac_cmd.append(f"-T=ARTIST={t_artist}")
         if artist:
-            flac_cmd.append(f"-T=ARTIST={artist}")
+            flac_cmd.append(f"-T=ALBUMARTIST={artist}")
         flac_cmd += ["-o", str(flac_path), str(wav_path)]
         code, tail = runner.run(flac_cmd, cwd=str(album_dir))
         wav_path.unlink(missing_ok=True)
