@@ -994,6 +994,50 @@ class DiscBackendTests(unittest.TestCase):
         self.assertEqual(backend.sanitize_filename("../../evil/track:01?"), "evil_track_01")
         self.assertEqual(backend.sanitize_filename("   ...  ", "Fallback"), "Fallback")
 
+    def test_player_allowlists_default_dir_and_artist_album_layout(self):
+        self.assertEqual(backend.DEFAULT_RIP_ROOT, Path.home() / "Music")
+        self.assertEqual([p["id"] for p in backend.AUDIO_PLAYERS], ["mpv", "vlc", "strawberry"])
+        self.assertEqual([p["id"] for p in backend.VIDEO_PLAYERS], ["mpv", "vlc"])
+        with tempfile.TemporaryDirectory(prefix="omadisc-layout-") as directory:
+            base = Path(directory)
+            with (
+                patch.object(backend, "STATE_DIR", base / "state"),
+                patch.object(backend, "SETTINGS_PATH", base / "state" / "settings.json"),
+                patch.object(backend, "LOCK_PATH", base / "state" / "state.lock"),
+            ):
+                cfg = backend.load_config()
+                self.assertEqual(cfg["videoPlayer"], "mpv")
+                conf = backend.write_abcde_config(base / "Music")
+                text = conf.read_text(encoding="utf-8")
+                self.assertIn("OUTPUTFORMAT='${ARTISTFILE}/${ALBUMFILE}/${TRACKNUM} - ${TRACKFILE}'", text)
+
+            class FakeRunner:
+                cancelled = False
+                timed_out = False
+
+                def __init__(self):
+                    self.calls = []
+
+                def run(self, cmd, cwd):
+                    self.calls.append((cmd, cwd))
+                    return 0, ""
+
+            runner = FakeRunner()
+            state = {
+                "title": "Discovery",
+                "artist": "Daft Punk",
+                "tracks": [{"number": 1, "title": "One More Time", "audio": True}],
+            }
+            with (
+                patch.object(backend, "has_cdparanoia", return_value="cdparanoia"),
+                patch.object(backend.shutil, "which", return_value="/usr/bin/flac"),
+                patch.object(backend, "update_job"),
+            ):
+                code, out_dir = backend.run_fast_rip(runner, "/dev/sr0", base / "Music", state)
+            self.assertEqual(code, 0)
+            self.assertEqual(Path(out_dir), base / "Music" / "Daft Punk" / "Discovery")
+            self.assertTrue(Path(out_dir).is_dir())
+
     def test_i18n_catalog_parity(self):
         i18n_dir = BACKEND_PATH.parent / "i18n"
         en = backend.json.loads((i18n_dir / "en.json").read_text(encoding="utf-8"))

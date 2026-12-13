@@ -47,7 +47,7 @@ LOG_PATH = STATE_DIR / "job.log"
 LOCK_PATH = STATE_DIR / "state.lock"
 MB_CACHE_PATH = STATE_DIR / "musicbrainz.json"
 
-DEFAULT_RIP_ROOT = Path.home() / "Music" / "rips"
+DEFAULT_RIP_ROOT = Path.home() / "Music"
 
 # MusicBrainz & Cover Art Archive limits (TLS-only, bounded responses).
 MB_HOST = "musicbrainz.org"
@@ -92,21 +92,13 @@ DEVICE_RE = re.compile(r"^/dev/sr\d+$")
 AUDIO_PLAYERS = (
     {"id": "mpv", "label": "mpv", "binary": "mpv", "integrated": True, "pkg": "mpv"},
     {"id": "vlc", "label": "VLC", "binary": "vlc", "integrated": False, "pkg": "vlc"},
-    {"id": "celluloid", "label": "Celluloid", "binary": "celluloid", "integrated": False, "pkg": "celluloid"},
-    {"id": "audacious", "label": "Audacious", "binary": "audacious", "integrated": False, "pkg": "audacious"},
-    {"id": "deadbeef", "label": "DeaDBeeF", "binary": "deadbeef", "integrated": False, "pkg": "deadbeef"},
-    {"id": "smplayer", "label": "SMPlayer", "binary": "smplayer", "integrated": False, "pkg": "smplayer"},
     {"id": "strawberry", "label": "Strawberry", "binary": "strawberry", "integrated": False, "pkg": "strawberry"},
 )
 AUDIO_PLAYER_MAP = {p["id"]: p for p in AUDIO_PLAYERS}
 
 VIDEO_PLAYERS = (
-    {"id": "vlc", "label": "VLC", "binary": "vlc", "pkg": "vlc"},
     {"id": "mpv", "label": "mpv", "binary": "mpv", "pkg": "mpv"},
-    {"id": "celluloid", "label": "Celluloid", "binary": "celluloid", "pkg": "celluloid"},
-    {"id": "haruna", "label": "Haruna", "binary": "haruna", "pkg": "haruna"},
-    {"id": "smplayer", "label": "SMPlayer", "binary": "smplayer", "pkg": "smplayer"},
-    {"id": "totem", "label": "Videos", "binary": "totem", "pkg": "totem"},
+    {"id": "vlc", "label": "VLC", "binary": "vlc", "pkg": "vlc"},
 )
 VIDEO_PLAYER_MAP = {p["id"]: p for p in VIDEO_PLAYERS}
 
@@ -263,9 +255,9 @@ def load_config(default_musicbrainz: bool = True) -> dict:
     if audio_player not in AUDIO_PLAYER_MAP:
         audio_player = "mpv"
 
-    video_player = str(raw.get("videoPlayer") or "auto").strip().lower()
-    if video_player != "auto" and video_player not in VIDEO_PLAYER_MAP:
-        video_player = "auto"
+    video_player = str(raw.get("videoPlayer") or "mpv").strip().lower()
+    if video_player not in VIDEO_PLAYER_MAP:
+        video_player = "mpv"
 
     rip_tool = str(raw.get("ripTool") or "auto").strip().lower()
     if rip_tool not in RIP_TOOL_IDS:
@@ -297,8 +289,8 @@ def save_config(updates: dict, default_musicbrainz: bool = True) -> dict:
             raise ValueError("Unsupported audio player.")
         clean["audioPlayer"] = val
     if "videoPlayer" in updates:
-        val = str(updates.get("videoPlayer") or "auto").strip().lower()
-        if val != "auto" and val not in VIDEO_PLAYER_MAP:
+        val = str(updates.get("videoPlayer") or "mpv").strip().lower()
+        if val not in VIDEO_PLAYER_MAP:
             raise ValueError("Unsupported video player.")
         clean["videoPlayer"] = val
     if "ripTool" in updates:
@@ -383,16 +375,16 @@ def detect_folder_picker() -> str:
     return ""
 
 
-def resolve_video_player(requested: str = "auto") -> str:
-    req = str(requested or "auto").strip().lower()
+def resolve_video_player(requested: str = "mpv") -> str:
+    req = str(requested or "mpv").strip().lower()
     if req in VIDEO_PLAYER_MAP and shutil.which(VIDEO_PLAYER_MAP[req]["binary"]):
         return req
-    if req in VIDEO_PLAYER_MAP and req != "auto":
+    if req in VIDEO_PLAYER_MAP:
         return req
     for p in VIDEO_PLAYERS:
         if shutil.which(p["binary"]):
             return p["id"]
-    return "vlc"
+    return "mpv"
 
 
 def resolve_rip_tool(requested: str = "auto") -> str:
@@ -2032,10 +2024,13 @@ def run_fast_rip(runner: RipRunner, device: str, out_root: Path, state: dict) ->
     if not audio_tracks:
         return 1, "No audio tracks found on disc"
 
-    album = str(enriched.get("title") or "Audio CD")
-    artist = str(enriched.get("artist") or "")
-    folder_label = f"{artist} - {album}" if artist else f"{album} ({time.strftime('%Y-%m-%d_%H%M%S')})"
-    album_dir = out_root / sanitize_filename(folder_label, "Audio CD")
+    album = str(enriched.get("title") or "Unknown Album")
+    artist = str(enriched.get("artist") or "Unknown Artist")
+    album_dir = (
+        out_root
+        / sanitize_filename(artist, "Unknown Artist")
+        / sanitize_filename(album, "Unknown Album")
+    )
     album_dir.mkdir(parents=True, exist_ok=True)
 
     total = len(audio_tracks)
@@ -2100,6 +2095,20 @@ def run_fast_rip(runner: RipRunner, device: str, out_root: Path, state: dict) ->
     return 0, str(album_dir)
 
 
+def write_abcde_config(out_root: Path) -> Path:
+    """Write a private abcde config enforcing <out_root>/<Artist>/<Album>/<Track> - <Title>.flac."""
+    directory = private_dir(STATE_DIR)
+    conf = directory / "abcde.conf"
+    quoted_root = "'" + str(out_root).replace("'", "'\\''") + "'"
+    content = (
+        f"OUTPUTDIR={quoted_root}\n"
+        "OUTPUTFORMAT='${ARTISTFILE}/${ALBUMFILE}/${TRACKNUM} - ${TRACKFILE}'\n"
+        "VAOUTPUTFORMAT='Various Artists/${ALBUMFILE}/${TRACKNUM} - ${ARTISTFILE} - ${TRACKFILE}'\n"
+    )
+    write_bytes_atomic(conf, content.encode("utf-8"))
+    return conf
+
+
 def cmd_rip(args) -> int:
     if rip_is_running():
         print("A rip job is already running.", file=sys.stderr)
@@ -2142,9 +2151,12 @@ def cmd_rip(args) -> int:
         command = [
             "whipper", "cd", "-d", device, "rip", "--unknown",
             "--output-directory", str(out_root),
+            "--track-template", "%A/%d/%t - %n",
+            "--disc-template", "%A/%d/%A - %d",
         ]
     elif active_tool == "abcde":
-        command = ["abcde", "-d", device, "-o", "flac", "-N", "-x"]
+        conf_path = write_abcde_config(out_root)
+        command = ["abcde", "-c", str(conf_path), "-d", device, "-o", "flac", "-N", "-x"]
     else:
         command = None
 
@@ -2441,14 +2453,6 @@ def build_audio_player_command(player_id: str, device: str, track_number: int = 
         if track > 1:
             cmd.append(f":cdda-track={track}")
         return cmd
-    if pid == "celluloid":
-        return ["celluloid", f"--mpv-cdda-device={device}", f"--mpv-start=#{track}", "cdda://"]
-    if pid == "audacious":
-        return ["audacious", f"cdda://{device}"]
-    if pid == "deadbeef":
-        return ["deadbeef", f"cdda://{device}"]
-    if pid == "smplayer":
-        return ["smplayer", f"cdda://{track}", "-cdrom-device", device]
     if pid == "strawberry":
         return ["strawberry", f"cdda://{device}"]
     return ["mpv", f"--cdda-device={device}", f"--start=#{track}", "cdda://"]
@@ -2475,23 +2479,6 @@ def build_video_player_command(player_id: str, device: str, video_format: str = 
         if fmt == "vcd":
             return ["mpv", f"--cdrom-device={device}", "vcd://"]
         return ["mpv", f"--dvd-device={device}", "dvd://"]
-    if pid == "celluloid":
-        if fmt == "bluray":
-            return ["celluloid", f"--mpv-bluray-device={device}", "bd://"]
-        if fmt == "vcd":
-            return ["celluloid", f"vcd://{device}"]
-        return ["celluloid", f"--mpv-dvd-device={device}", "dvd://"]
-    if pid == "haruna":
-        scheme = {"bluray": "bd", "vcd": "vcd"}.get(fmt, "dvd")
-        return ["haruna", f"{scheme}://{device}"]
-    if pid == "smplayer":
-        if fmt == "bluray":
-            return ["smplayer", f"br://{device}"]
-        if fmt == "vcd":
-            return ["smplayer", f"vcd://{device}"]
-        return ["smplayer", "dvd://1", "-dvd-device", device]
-    if pid == "totem":
-        return ["totem", f"dvd://{device}"]
     raise ValueError("Unsupported video player.")
 
 
@@ -2712,7 +2699,7 @@ class Player:
                 raise ValueError("No optical drive connected.")
             if state.get("kind") != "video":
                 raise ValueError("Insert a video disc (DVD, Blu-ray, or VCD) to open video.")
-            requested_player = str(value or "").strip().lower() or self.config.get("videoPlayer", "auto")
+            requested_player = str(value or "").strip().lower() or self.config.get("videoPlayer", "mpv")
             cmd = build_video_player_command(
                 requested_player,
                 state["path"],

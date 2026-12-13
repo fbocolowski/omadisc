@@ -39,17 +39,19 @@ function defaultDeckState() {
         config: {
             selectedDrive: "",
             audioPlayer: "mpv",
-            videoPlayer: "auto",
+            videoPlayer: "mpv",
             ripTool: "auto",
             ripDir: "",
             musicbrainz: true
         },
         audioPlayers: [
-            { id: "mpv", label: "mpv", binary: "mpv", integrated: true, installed: true }
+            { id: "mpv", label: "mpv", binary: "mpv", integrated: true, installed: true },
+            { id: "vlc", label: "VLC", binary: "vlc", integrated: false, installed: true },
+            { id: "strawberry", label: "Strawberry", binary: "strawberry", integrated: false, installed: false }
         ],
         videoPlayers: [
-            { id: "vlc", label: "VLC", binary: "vlc", installed: true },
-            { id: "mpv", label: "mpv", binary: "mpv", installed: true }
+            { id: "mpv", label: "mpv", binary: "mpv", installed: true },
+            { id: "vlc", label: "VLC", binary: "vlc", installed: true }
         ],
         ripTools: [
             { id: "auto", label: "Auto", installed: true },
@@ -172,18 +174,16 @@ function playerLabel(list, id, fallback) {
 function preferredVideoPlayer(state) {
     var players = (state && Array.isArray(state.videoPlayers)) ? state.videoPlayers : [];
     var cfg = (state && state.config) ? state.config : {};
-    var wanted = String(cfg.videoPlayer || "auto").toLowerCase();
-    if (wanted !== "auto") {
-        for (var i = 0; i < players.length; i++) {
-            if (players[i].id === wanted)
-                return players[i];
-        }
+    var wanted = String(cfg.videoPlayer || "mpv").toLowerCase();
+    for (var i = 0; i < players.length; i++) {
+        if (players[i].id === wanted)
+            return players[i];
     }
     for (var j = 0; j < players.length; j++) {
         if (players[j].installed)
             return players[j];
     }
-    return players.length > 0 ? players[0] : { id: "vlc", label: "VLC", installed: false };
+    return players.length > 0 ? players[0] : { id: "mpv", label: "mpv", installed: false };
 }
 
 function playbackLogLines(state, emptyPlayerMessage) {
@@ -249,14 +249,11 @@ function previewDeckState(preset) {
     base.audioPlayers = [
         { id: "mpv", label: "mpv", binary: "mpv", integrated: true, installed: true },
         { id: "vlc", label: "VLC", binary: "vlc", integrated: false, installed: true },
-        { id: "celluloid", label: "Celluloid", binary: "celluloid", integrated: false, installed: false },
-        { id: "audacious", label: "Audacious", binary: "audacious", integrated: false, installed: false }
+        { id: "strawberry", label: "Strawberry", binary: "strawberry", integrated: false, installed: false }
     ];
     base.videoPlayers = [
-        { id: "vlc", label: "VLC", binary: "vlc", installed: true },
         { id: "mpv", label: "mpv", binary: "mpv", installed: true },
-        { id: "celluloid", label: "Celluloid", binary: "celluloid", installed: false },
-        { id: "haruna", label: "Haruna", binary: "haruna", installed: false }
+        { id: "vlc", label: "VLC", binary: "vlc", installed: true }
     ];
     base.ripTools = [
         { id: "auto", label: "Auto", installed: true },
@@ -334,7 +331,7 @@ function previewDeckState(preset) {
             seen: false,
             endedAt: 0,
             lastRipDir: "",
-            ripDir: "/home/user/Music/rips",
+            ripDir: "/home/user/Music",
             tool: "whipper",
             log: [
                 "$ whipper cd -d /dev/sr0 rip --unknown",
