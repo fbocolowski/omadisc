@@ -843,6 +843,157 @@ class DiscBackendTests(unittest.TestCase):
             stop_proxy.set()
             proxy_sock.close()
 
+    def test_multi_drive_selection_and_validation(self):
+        with tempfile.TemporaryDirectory(prefix="omadisc-drives-") as directory:
+            base = Path(directory)
+            sr0 = base / "sr0"
+            sr1 = base / "sr1"
+            sr0.mkdir()
+            sr1.mkdir()
+            items = [sr0, sr1]
+
+            def fake_udev(item):
+                if item.name == "sr0":
+                    return {"ID_CDROM_MEDIA": "1", "ID_BUS": "usb"}
+                return {"ID_CDROM_MEDIA": "0", "ID_BUS": "sata"}
+
+            with patch.object(backend, "read_udev_props", side_effect=fake_udev):
+                # Default heuristic prefers media + USB (sr0).
+                self.assertEqual(backend.select_drive(items), sr0)
+                # Explicit preferred device overrides heuristic.
+                self.assertEqual(backend.select_drive(items, preferred_device="/dev/sr1"), sr1)
+                # Unplugged preferred device gracefully falls back.
+                self.assertEqual(backend.select_drive(items, preferred_device="/dev/sr9"), sr0)
+                # Invalid path is ignored safely.
+                self.assertEqual(backend.select_drive(items, preferred_device="/dev/sda"), sr0)
+
+    def test_video_disc_detection_mounted_and_iso9660(self):
+        # 1) Mounted directory detection for DVD (VIDEO_TS), Blu-ray (BDMV), VCD (MPEGAV), and plain data.
+        with tempfile.TemporaryDirectory(prefix="omadisc-video-") as directory:
+            base = Path(directory)
+            dvd = base / "dvd"
+            (dvd / "VIDEO_TS").mkdir(parents=True)
+            self.assertEqual(backend.detect_video_dir(str(dvd)), "dvd")
+
+            bd = base / "bd"
+            (bd / "BDMV").mkdir(parents=True)
+            self.assertEqual(backend.detect_video_dir(str(bd)), "bluray")
+
+            vcd = base / "vcd"
+            (vcd / "MPEGAV").mkdir(parents=True)
+            self.assertEqual(backend.detect_video_dir(str(vcd)), "vcd")
+
+            data = base / "data"
+            (data / "DOCS").mkdir(parents=True)
+            self.assertEqual(backend.detect_video_dir(str(data)), "")
+
+        # 2) Unmounted ISO9660 PVD + root directory parsing.
+        def iso_record(name_bytes: bytes) -> bytes:
+            rec_len = 33 + len(name_bytes)
+            if rec_len % 2:
+                rec_len += 1
+            rec = bytearray(rec_len)
+            rec[0] = rec_len
+            rec[32] = len(name_bytes)
+            rec[33 : 33 + len(name_bytes)] = name_bytes
+            return bytes(rec)
+
+        root_dir = iso_record(b"\x00") + iso_record(b"\x01") + iso_record(b"AUDIO_TS") + iso_record(b"VIDEO_TS")
+        pvd = bytearray(2048)
+        pvd[0] = 1
+        pvd[1:7] = b"CD001\x01"
+        struct.pack_into("<I", pvd, 158, 20)
+        struct.pack_into("<I", pvd, 166, len(root_dir))
+        names = backend.parse_iso9660_root_names(bytes(pvd), root_dir)
+        self.assertIn("VIDEO_TS", names)
+        self.assertEqual(backend._classify_video_entries(names), "dvd")
+
+    def test_config_persistence_and_allowlist_validation(self):
+        with tempfile.TemporaryDirectory(prefix="omadisc-cfg-") as directory:
+            base = Path(directory)
+            with (
+                patch.object(backend, "STATE_DIR", base),
+                patch.object(backend, "SETTINGS_PATH", base / "settings.json"),
+                patch.object(backend, "LOCK_PATH", base / "state.lock"),
+            ):
+                saved = backend.save_config({
+                    "selectedDrive": "/dev/sr1",
+                    "audioPlayer": "vlc",
+                    "videoPlayer": "mpv",
+                    "ripTool": "cdparanoia",
+                    "ripDir": "~/Music/cd-rips",
+                    "musicbrainz": False,
+                })
+                self.assertEqual(saved["selectedDrive"], "/dev/sr1")
+                self.assertEqual(saved["audioPlayer"], "vlc")
+                self.assertEqual(saved["videoPlayer"], "mpv")
+                self.assertEqual(saved["ripTool"], "cdparanoia")
+                self.assertEqual(saved["ripDir"], "~/Music/cd-rips")
+                self.assertFalse(saved["musicbrainz"])
+
+                reloaded = backend.load_config()
+                self.assertEqual(reloaded, saved)
+
+                with self.assertRaises(ValueError):
+                    backend.save_config({"selectedDrive": "/dev/sda"})
+                with self.assertRaises(ValueError):
+                    backend.save_config({"audioPlayer": "bash"})
+                with self.assertRaises(ValueError):
+                    backend.save_config({"videoPlayer": "rm -rf /"})
+                with self.assertRaises(ValueError):
+                    backend.save_config({"ripTool": "evil"})
+                with self.assertRaises(ValueError):
+                    backend.save_config({"ripDir": "/tmp/bad\x00dir"})
+
+    def test_external_audio_and_video_player_commands_and_actions(self):
+        with patch.object(backend.shutil, "which", return_value="/usr/bin/fake"):
+            self.assertEqual(
+                backend.build_audio_player_command("vlc", "/dev/sr0", 3),
+                ["vlc", "cdda:///dev/sr0", ":cdda-track=3"],
+            )
+            self.assertEqual(
+                backend.build_video_player_command("vlc", "/dev/sr0", "dvd"),
+                ["vlc", "dvd:///dev/sr0"],
+            )
+            self.assertEqual(
+                backend.build_video_player_command("mpv", "/dev/sr1", "bluray"),
+                ["mpv", "--bluray-device=/dev/sr1", "bd://"],
+            )
+            with self.assertRaises(ValueError):
+                backend.build_video_player_command("vlc", "/dev/sda", "dvd")
+
+        with (
+            tempfile.TemporaryDirectory(prefix="omadisc-ext-") as directory,
+            patch.object(backend, "RUNTIME", Path(directory)),
+            patch.object(backend, "rip_is_running", return_value=False),
+            patch.object(backend.Path, "exists", return_value=True),
+            patch.object(backend.shutil, "which", return_value="/usr/bin/vlc"),
+            patch.object(backend.subprocess, "Popen") as popen,
+        ):
+            player = backend.Player(config={"audioPlayer": "vlc", "videoPlayer": "vlc"})
+            player.action(
+                {"action": "open-video", "value": "vlc"},
+                {"present": True, "path": "/dev/sr0", "kind": "video", "videoFormat": "dvd"},
+            )
+            popen.assert_called_once()
+            self.assertEqual(popen.call_args.args[0], ["vlc", "dvd:///dev/sr0"])
+
+    def test_iter_bounded_lines_handles_carriage_return_and_sanitize_filename(self):
+        import io
+        stream = io.BytesIO(b"Reading table 25 %\rReading table 50 %\rReading track 1 of 2 ... 100%\r\nDone\n")
+        lines = list(backend.iter_bounded_lines(stream, 200))
+        self.assertEqual(
+            lines,
+            [
+                b"Reading table 25 %\n",
+                b"Reading table 50 %\n",
+                b"Reading track 1 of 2 ... 100%\n",
+                b"Done\n",
+            ],
+        )
+        self.assertEqual(backend.sanitize_filename("../../evil/track:01?"), "evil_track_01")
+        self.assertEqual(backend.sanitize_filename("   ...  ", "Fallback"), "Fallback")
+
     def test_i18n_catalog_parity(self):
         i18n_dir = BACKEND_PATH.parent / "i18n"
         en = backend.json.loads((i18n_dir / "en.json").read_text(encoding="utf-8"))
