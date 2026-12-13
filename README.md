@@ -14,11 +14,11 @@ This project was directly inspired by two MIT-licensed Omarchy plugins and combi
 ## Features
 
 - **Three-Tab Interface (`Playback` · `Rip` · `Settings`)** — cleanly separates playback controls, ripping workflow, and in-popup configuration, switchable by click or `1` / `2` / `3`.
-- **Audio CD Player & Choice of Players** — defaults to built-in `mpv` IPC playback (play/pause, previous/next track, exact seeking, `%` volume pill via `↑`/`↓` or scroll, and live audio quality readout `CDDA PCM · 16-bit / 44.1 kHz · 1411 kbps`), or switch in Settings to external players (`VLC`, `Celluloid`, `Audacious`, `DeaDBeeF`, `SMPlayer`, `Strawberry`). Optional **Playback Log** toggles via `L` or clicking `Log ▸`.
-- **Video Disc Detection (`VIDEO_TS`, `BDMV`, `VCD`/`SVCD`)** — automatically detects movie DVDs, Blu-rays, and Video CDs (even before mounting via ISO9660 root inspection, or when mounted) and lets you launch them directly with **VLC**, **mpv**, **Celluloid**, **Haruna**, **SMPlayer**, or **Videos**, plus browse the disc files.
+- **Audio CD Player & Choice of Players** — defaults to built-in `mpv` IPC playback (play/pause, previous/next track, exact seeking, `%` volume pill via `↑`/`↓` or scroll, and live audio quality readout `CDDA PCM · 16-bit / 44.1 kHz · 1411 kbps`), or switch in Settings to external players (`VLC`, `Strawberry`). Optional **Playback Log** toggles via `L` or clicking `Log ▸`.
+- **Video Disc Detection (`VIDEO_TS`, `BDMV`, `VCD`/`SVCD`)** — automatically detects movie DVDs, Blu-rays, and Video CDs (even before mounting via ISO9660 root inspection, or when mounted) and opens them directly with your selected video player (**`mpv`** by default, or **`VLC`** in Settings), plus browse the disc files.
 - **Multi-Drive Optical Selection** — lists all connected `/dev/sr*` drives in **Settings** (shown even when only one drive is connected) so you can choose a single active drive for playback, video, ripping, and ejection. Supports both tray and slot-loading drives (e.g., Apple SuperDrive).
 - **MusicBrainz & Cover Art** — computes the disc's MusicBrainz DiscID directly from the kernel TOC (no `libdiscid` required), fetches album title, artist, and track names from `musicbrainz.org`, and downloads front cover art from `coverartarchive.org` with local caching. Can be toggled in Settings.
-- **Configurable FLAC Ripping & Always-Visible Rip Log** — choose between **`Auto`**, **`whipper`** (AccurateRip bit-perfect), **`abcde`**, or **`cdparanoia + flac`** (fast direct extraction with MusicBrainz tags). Set your rip destination folder directly in **Settings** (defaults to `~/Music/rips`). The **Rip** tab keeps the live rip log always visible (including real-time `\r` progress updates) alongside 2-click cancel confirmation and desktop notifications. Rip jobs run in their own process group and survive closing the popup or restarting `omarchy-shell`.
+- **Configurable FLAC Ripping & Always-Visible Rip Log** — choose between **`Auto`**, **`whipper`** (AccurateRip bit-perfect), **`abcde`**, or **`cdparanoia + flac`** (fast direct extraction with MusicBrainz tags). Set your rip destination folder directly in **Settings** (defaults to `~/Music`); all rip engines organize output cleanly as `<folder>/<Artist>/<Album>/`. The **Rip** tab keeps the live rip log always visible (including real-time `\r` progress updates) alongside 2-click cancel confirmation and desktop notifications. Rip jobs run in their own process group and survive closing the popup or restarting `omarchy-shell`.
 - **Configurable Bar Visibility** — show `always`, only when an optical `drive` is connected (default), or only when `media` is inserted.
 - **Live Translations** — ships English (`en`) and Brazilian Portuguese (`pt-BR`) catalogs via Omarchy's `Translations`.
 
@@ -39,7 +39,7 @@ omarchy pkg add mpv whipper flac cdparanoia
 ```
 
 - **Built-in Audio Playback & Drive:** `mpv` (with CDDA support), `udisksctl`, `eject`, `xdg-open`, `wl-copy`
-- **Optional External Audio / Video Players:** `vlc`, `celluloid`, `haruna`, `smplayer`, `audacious`, `deadbeef`, `strawberry`, `totem`
+- **Optional External Audio / Video Players:** `vlc`, `strawberry`
 - **Ripping:** `whipper`, `abcde`, and/or `cdparanoia` + `flac`
 - **Optional Folder Picker:** `zenity` or `kdialog` (paths can always be edited directly in Settings without these)
 
@@ -74,10 +74,10 @@ Click the disc icon on the bar to open the popup. Use `1`, `2`, `3` (or click th
 | Setting | Default | Description |
 | --- | --- | --- |
 | **Optical drive** | Auto / connected drive | Select which connected `/dev/sr*` drive is active for playback, video, ripping, and eject (shown even with a single drive). |
-| **Audio CD player** | `mpv` (Built-in) | Choose integrated `mpv` or an external audio player (`VLC`, `Celluloid`, `Audacious`, `DeaDBeeF`, `SMPlayer`, `Strawberry`). |
-| **Video disc player** | `Auto` | Default player for DVD (`VIDEO_TS`), Blu-ray (`BDMV`), and VCD/SVCD discs (`VLC`, `mpv`, `Celluloid`, `Haruna`, `SMPlayer`, `Videos`). |
+| **Audio CD player** | `mpv` (Built-in) | Choose integrated `mpv`, `VLC`, or `Strawberry`. |
+| **Video disc player** | `mpv` | Default player for DVD (`VIDEO_TS`), Blu-ray (`BDMV`), and VCD/SVCD discs (`mpv` or `VLC`). |
 | **Rip tool** | `Auto` | Choose `Auto`, `whipper` (AccurateRip), `abcde`, or `cdparanoia + flac` (fast direct mode). |
-| **Rip destination** | `~/Music/rips` | Editable destination folder with quick presets, folder opener, and optional `zenity`/`kdialog` browse dialog. |
+| **Rip destination** | `~/Music` | Editable destination folder (tracks are always saved to `<folder>/<Artist>/<Album>/`). |
 | **MusicBrainz lookup** | `On` | Toggle album/track metadata (`musicbrainz.org`) and front cover art (`coverartarchive.org`) lookups. |
 
 ### Omarchy Bar Widget Settings (`~/.config/omarchy/shell.json`)
@@ -86,7 +86,7 @@ Click the disc icon on the bar to open the popup. Use `1`, `2`, `3` (or click th
 | --- | --- | --- |
 | `visibility` | `"drive"` | `"always"`, `"drive"` (only when drive connected), or `"media"` (only when disc inserted). |
 | `musicbrainzLookup` | `true` | Initial default for MusicBrainz & cover art lookup. |
-| `ripDir` | `""` | Fallback rip destination folder when not set in the in-popup Settings tab (blank defaults to `~/Music/rips`). |
+| `ripDir` | `""` | Fallback rip destination folder when not set in the in-popup Settings tab (blank defaults to `~/Music`). |
 
 ## Tested Drives
 
@@ -109,11 +109,11 @@ cat /sys/class/block/sr0/device/{vendor,model,rev}
 omarchy plugin remove io.github.fbocolowski.omadisc
 ```
 
-Your ripped music under `~/Music/rips` is left untouched.
+Your ripped music under `~/Music` is left untouched.
 
 ## Security
 
-OmaDisc runs **unsandboxed** inside `omarchy-shell` as the desktop user. It never runs `sudo`, never installs packages, and never spawns a second Quickshell process. Every external command (`python3`, `mpv`, `vlc`, `celluloid`, `haruna`, `smplayer`, `audacious`, `deadbeef`, `strawberry`, `totem`, `whipper`, `abcde`, `cdparanoia`, `flac`, `udisksctl`, `eject`, `xdg-open`, `wl-copy`, `omarchy-notification-send`/`notify-send`) is validated against strict static allowlists (including `/dev/sr\d+` device validation) and executed with an argument vector rather than through a shell.
+OmaDisc runs **unsandboxed** inside `omarchy-shell` as the desktop user. It never runs `sudo`, never installs packages, and never spawns a second Quickshell process. Every external command (`python3`, `mpv`, `vlc`, `strawberry`, `whipper`, `abcde`, `cdparanoia`, `flac`, `udisksctl`, `eject`, `xdg-open`, `wl-copy`, `omarchy-notification-send`/`notify-send`) is validated against strict static allowlists (including `/dev/sr\d+` device validation) and executed with an argument vector rather than through a shell.
 
 - **Network:** limited to optional HTTPS lookups to `musicbrainz.org` (same-host TLS redirects only, 1 MB response cap, total wall-clock deadlines across DNS/CONNECT/TLS/body) and `coverartarchive.org` / `archive.org` (HTTPS-only redirects, 2 MB cap, JPEG/PNG header validation), plus whatever `whipper`/`abcde` fetches during ripping. No telemetry.
 - **Runtime & state files:** stored strictly in user-private (`0700`) XDG directories (`$XDG_RUNTIME_DIR/omadisc`, `$XDG_STATE_HOME/omadisc`, `$XDG_CACHE_HOME/omadisc`) with `O_NOFOLLOW` symlink checks and atomic writes.

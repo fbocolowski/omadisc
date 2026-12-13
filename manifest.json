@@ -47,7 +47,7 @@
         "key": "ripDir",
         "type": "path",
         "label": "FLAC rip folder",
-        "description": "Leave blank to save ripped albums under ~/Music/rips.",
+        "description": "Leave blank to save ripped albums under ~/Music/<Artist>/<Album>.",
         "defaultValue": ""
       }
     ]
