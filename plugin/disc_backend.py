@@ -68,7 +68,8 @@ MB_USER_AGENT = "OmaDisc/1.1 ( https://github.com/fbocolowski/omadisc )"
 MAX_STATE_BYTES = 1 << 20
 MAX_LOG_LINE = 500
 MAX_LOG_BYTES = 2 << 20
-LOG_TAIL_LINES = 20
+LOG_TAIL_LINES = 40
+PLAYER_LOG_TAIL_LINES = 25
 LOG_CHUNK = 4096
 MAX_JOB_SECONDS = 6 * 60 * 60
 DRIVE_LOSS_GRACE_SEC = 5.0
@@ -86,6 +87,37 @@ EXIT_BUSY = 5
 EXIT_CANCELLED = 6
 
 RIP_BACKENDS = ("whipper", "abcde")
+DEVICE_RE = re.compile(r"^/dev/sr\d+$")
+
+AUDIO_PLAYERS = (
+    {"id": "mpv", "label": "mpv", "binary": "mpv", "integrated": True, "pkg": "mpv"},
+    {"id": "vlc", "label": "VLC", "binary": "vlc", "integrated": False, "pkg": "vlc"},
+    {"id": "celluloid", "label": "Celluloid", "binary": "celluloid", "integrated": False, "pkg": "celluloid"},
+    {"id": "audacious", "label": "Audacious", "binary": "audacious", "integrated": False, "pkg": "audacious"},
+    {"id": "deadbeef", "label": "DeaDBeeF", "binary": "deadbeef", "integrated": False, "pkg": "deadbeef"},
+    {"id": "smplayer", "label": "SMPlayer", "binary": "smplayer", "integrated": False, "pkg": "smplayer"},
+    {"id": "strawberry", "label": "Strawberry", "binary": "strawberry", "integrated": False, "pkg": "strawberry"},
+)
+AUDIO_PLAYER_MAP = {p["id"]: p for p in AUDIO_PLAYERS}
+
+VIDEO_PLAYERS = (
+    {"id": "vlc", "label": "VLC", "binary": "vlc", "pkg": "vlc"},
+    {"id": "mpv", "label": "mpv", "binary": "mpv", "pkg": "mpv"},
+    {"id": "celluloid", "label": "Celluloid", "binary": "celluloid", "pkg": "celluloid"},
+    {"id": "haruna", "label": "Haruna", "binary": "haruna", "pkg": "haruna"},
+    {"id": "smplayer", "label": "SMPlayer", "binary": "smplayer", "pkg": "smplayer"},
+    {"id": "totem", "label": "Videos", "binary": "totem", "pkg": "totem"},
+)
+VIDEO_PLAYER_MAP = {p["id"]: p for p in VIDEO_PLAYERS}
+
+RIP_TOOLS = (
+    {"id": "auto", "label": "Auto"},
+    {"id": "whipper", "label": "whipper"},
+    {"id": "abcde", "label": "abcde"},
+    {"id": "cdparanoia", "label": "cdparanoia + flac"},
+)
+RIP_TOOL_IDS = {t["id"] for t in RIP_TOOLS}
+
 TRACK_PATTERN = re.compile(
     r"(Reading|Verifying) track (\d+) of (\d+).*?(\d{1,3})(?:\.\d+)?\s?%"
 )
@@ -213,6 +245,169 @@ def update_settings(**values) -> None:
         pass
 
 
+def normalize_rip_dir(raw: str) -> str:
+    text = str(raw or "").strip()
+    if not text or "\x00" in text:
+        return ""
+    return text
+
+
+def load_config(default_musicbrainz: bool = True) -> dict:
+    """Load persisted user configuration from settings.json with strict allowlist validation."""
+    raw = read_settings()
+    selected_drive = str(raw.get("selectedDrive") or "").strip()
+    if selected_drive and not DEVICE_RE.fullmatch(selected_drive):
+        selected_drive = ""
+
+    audio_player = str(raw.get("audioPlayer") or "mpv").strip().lower()
+    if audio_player not in AUDIO_PLAYER_MAP:
+        audio_player = "mpv"
+
+    video_player = str(raw.get("videoPlayer") or "auto").strip().lower()
+    if video_player != "auto" and video_player not in VIDEO_PLAYER_MAP:
+        video_player = "auto"
+
+    rip_tool = str(raw.get("ripTool") or "auto").strip().lower()
+    if rip_tool not in RIP_TOOL_IDS:
+        rip_tool = "auto"
+
+    rip_dir = normalize_rip_dir(raw.get("ripDir", ""))
+    musicbrainz = bool(raw.get("musicbrainz", default_musicbrainz))
+    return {
+        "selectedDrive": selected_drive,
+        "audioPlayer": audio_player,
+        "videoPlayer": video_player,
+        "ripTool": rip_tool,
+        "ripDir": rip_dir,
+        "musicbrainz": musicbrainz,
+    }
+
+
+def save_config(updates: dict, default_musicbrainz: bool = True) -> dict:
+    """Validate and persist user configuration updates to settings.json."""
+    clean = {}
+    if "selectedDrive" in updates:
+        val = str(updates.get("selectedDrive") or "").strip()
+        if val and not DEVICE_RE.fullmatch(val):
+            raise ValueError("Invalid optical drive device path.")
+        clean["selectedDrive"] = val
+    if "audioPlayer" in updates:
+        val = str(updates.get("audioPlayer") or "mpv").strip().lower()
+        if val not in AUDIO_PLAYER_MAP:
+            raise ValueError("Unsupported audio player.")
+        clean["audioPlayer"] = val
+    if "videoPlayer" in updates:
+        val = str(updates.get("videoPlayer") or "auto").strip().lower()
+        if val != "auto" and val not in VIDEO_PLAYER_MAP:
+            raise ValueError("Unsupported video player.")
+        clean["videoPlayer"] = val
+    if "ripTool" in updates:
+        val = str(updates.get("ripTool") or "auto").strip().lower()
+        if val not in RIP_TOOL_IDS:
+            raise ValueError("Unsupported rip tool.")
+        clean["ripTool"] = val
+    if "ripDir" in updates:
+        raw_dir = str(updates.get("ripDir") or "").strip()
+        if "\x00" in raw_dir:
+            raise ValueError("Invalid rip destination path.")
+        clean["ripDir"] = raw_dir
+    if "musicbrainz" in updates:
+        clean["musicbrainz"] = bool(updates.get("musicbrainz"))
+    if clean:
+        update_settings(**clean)
+    return load_config(default_musicbrainz=default_musicbrainz)
+
+
+def effective_rip_root(override: str = "", config: dict = None) -> Path:
+    raw = normalize_rip_dir(override)
+    if not raw:
+        cfg = config if isinstance(config, dict) else load_config()
+        raw = normalize_rip_dir(cfg.get("ripDir", ""))
+    return Path(os.path.expanduser(raw)) if raw else DEFAULT_RIP_ROOT
+
+
+def has_cdparanoia() -> str:
+    for name in ("cdparanoia", "cd-paranoia"):
+        if shutil.which(name):
+            return name
+    return ""
+
+
+def detect_audio_players() -> list:
+    return [
+        {
+            "id": p["id"],
+            "label": p["label"],
+            "binary": p["binary"],
+            "integrated": p["integrated"],
+            "installed": bool(shutil.which(p["binary"])),
+        }
+        for p in AUDIO_PLAYERS
+    ]
+
+
+def detect_video_players() -> list:
+    return [
+        {
+            "id": p["id"],
+            "label": p["label"],
+            "binary": p["binary"],
+            "installed": bool(shutil.which(p["binary"])),
+        }
+        for p in VIDEO_PLAYERS
+    ]
+
+
+def detect_rip_tools() -> list:
+    cdpara = bool(has_cdparanoia())
+    has_flac = bool(shutil.which("flac"))
+    has_whipper = bool(shutil.which("whipper")) and cdpara and has_flac
+    has_abcde = bool(shutil.which("abcde")) and cdpara and has_flac
+    has_fast = cdpara and has_flac
+    availability = {
+        "auto": has_whipper or has_abcde or has_fast,
+        "whipper": has_whipper,
+        "abcde": has_abcde,
+        "cdparanoia": has_fast,
+    }
+    return [
+        {"id": t["id"], "label": t["label"], "installed": availability[t["id"]]}
+        for t in RIP_TOOLS
+    ]
+
+
+def detect_folder_picker() -> str:
+    for tool in ("zenity", "kdialog"):
+        if shutil.which(tool):
+            return tool
+    return ""
+
+
+def resolve_video_player(requested: str = "auto") -> str:
+    req = str(requested or "auto").strip().lower()
+    if req in VIDEO_PLAYER_MAP and shutil.which(VIDEO_PLAYER_MAP[req]["binary"]):
+        return req
+    if req in VIDEO_PLAYER_MAP and req != "auto":
+        return req
+    for p in VIDEO_PLAYERS:
+        if shutil.which(p["binary"]):
+            return p["id"]
+    return "vlc"
+
+
+def resolve_rip_tool(requested: str = "auto") -> str:
+    req = str(requested or "auto").strip().lower()
+    if req in ("whipper", "abcde", "cdparanoia"):
+        return req
+    if shutil.which("whipper"):
+        return "whipper"
+    if shutil.which("abcde"):
+        return "abcde"
+    if has_cdparanoia() and shutil.which("flac"):
+        return "cdparanoia"
+    return "whipper"
+
+
 def open_log_append():
     private_dir(STATE_DIR)
     fd = os.open(str(LOG_PATH), os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
@@ -231,11 +426,11 @@ def rotate_log(force: bool = False) -> None:
         pass
 
 
-def log_lines() -> list:
-    suffix = LOG_TAIL_LINES * (MAX_LOG_LINE + 8)
+def _tail_log_file(path: Path, parent: Path, max_lines: int) -> list:
+    suffix = max_lines * (MAX_LOG_LINE + 8)
     try:
-        private_dir(STATE_DIR)
-        fd = os.open(str(LOG_PATH), os.O_RDONLY | os.O_NOFOLLOW)
+        private_dir(parent)
+        fd = os.open(str(path), os.O_RDONLY | os.O_NOFOLLOW)
     except (OSError, ValueError):
         return []
     try:
@@ -249,11 +444,35 @@ def log_lines() -> list:
         return []
     finally:
         os.close(fd)
-    return data.decode("utf-8", "replace").splitlines()[-LOG_TAIL_LINES:]
+    return [line for line in data.decode("utf-8", "replace").splitlines() if line.strip()][-max_lines:]
+
+
+def log_lines() -> list:
+    return _tail_log_file(LOG_PATH, STATE_DIR, LOG_TAIL_LINES)
+
+
+def player_log_lines() -> list:
+    return _tail_log_file(RUNTIME / "player.log", RUNTIME, PLAYER_LOG_TAIL_LINES)
+
+
+def append_player_log(message: str) -> None:
+    try:
+        private_dir(RUNTIME)
+        path = RUNTIME / "player.log"
+        fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+            os.close(fd)
+            return
+        with os.fdopen(fd, "ab", buffering=0) as handle:
+            stamp = time.strftime("%H:%M:%S")
+            handle.write(f"[{stamp}] {message}\n".encode("utf-8", "replace"))
+    except (OSError, ValueError):
+        pass
 
 
 def iter_bounded_lines(stream, limit: int):
-    """Yield lines capped at `limit` bytes without letting an unbounded line grow in RAM."""
+    """Yield lines capped at `limit` bytes, handling both \\n and \\r live progress updates."""
     buffer = bytearray()
     overlong = False
     while True:
@@ -261,9 +480,10 @@ def iter_bounded_lines(stream, limit: int):
         if not chunk:
             break
         for byte in chunk:
-            if byte == 0x0A:
-                yield bytes(buffer) + b"\n"
-                buffer.clear()
+            if byte in (0x0A, 0x0D):
+                if buffer:
+                    yield bytes(buffer) + b"\n"
+                    buffer.clear()
                 overlong = False
             elif not overlong:
                 buffer.append(byte)
@@ -317,10 +537,45 @@ def list_drives() -> list:
     return items
 
 
-def select_drive(items: list):
-    """Prefer a drive with media, else USB optical drive, else first detected."""
+def drive_info(item: Path) -> dict:
+    """Return summary metadata for a single /sys/class/block/sr* optical drive."""
+    path = "/dev/" + item.name
+    try:
+        vendor = (item / "device/vendor").read_text().strip()
+    except OSError:
+        vendor = ""
+    try:
+        model_name = (item / "device/model").read_text().strip()
+    except OSError:
+        model_name = "Optical drive"
+    full_model = f"{vendor} {model_name}".strip() or "Optical drive"
+    props = read_udev_props(item)
+    transport = props.get("ID_BUS", "").lower()
+    return {
+        "path": path,
+        "model": full_model,
+        "transport": transport,
+        "slotLoading": is_slot_loading_drive(full_model),
+        "hasMedia": props.get("ID_CDROM_MEDIA") == "1",
+        "writable": os.access(path, os.R_OK | os.W_OK),
+    }
+
+
+def enumerate_drives(items: list = None) -> list:
+    drive_items = list_drives() if items is None else items
+    return [drive_info(item) for item in drive_items]
+
+
+def select_drive(items: list, preferred_device: str = ""):
+    """Select the user's preferred drive if connected, else prefer media -> USB -> first."""
     if not items:
         return None
+    pref = str(preferred_device or "").strip()
+    if pref and DEVICE_RE.fullmatch(pref):
+        target_name = pref.rsplit("/", 1)[-1]
+        for item in items:
+            if item.name == target_name:
+                return item
     if len(items) == 1:
         return items[0]
     scored = []
@@ -412,19 +667,43 @@ def in_optical_group() -> bool:
     return current_username() in group.gr_mem
 
 
-def missing_tools() -> dict:
+def missing_tools(audio_player: str = "mpv", rip_tool: str = "auto") -> dict:
     """Report missing playback and rip tools separately so one never blocks the other."""
     play_missing = []
-    if not shutil.which("mpv"):
-        play_missing.append("mpv")
+    player_spec = AUDIO_PLAYER_MAP.get(str(audio_player or "mpv").lower(), AUDIO_PLAYER_MAP["mpv"])
+    if not shutil.which(player_spec["binary"]):
+        play_missing.append(player_spec["pkg"])
 
     rip_missing = []
-    if not any(shutil.which(t) for t in RIP_BACKENDS):
-        rip_missing.append("whipper")
-    if not shutil.which("cdparanoia") and not shutil.which("cd-paranoia"):
-        rip_missing.append("cdparanoia")
-    if not shutil.which("flac"):
-        rip_missing.append("flac")
+    tool = str(rip_tool or "auto").lower()
+    cdpara = bool(has_cdparanoia())
+    has_flac = bool(shutil.which("flac"))
+    if tool == "whipper":
+        if not shutil.which("whipper"):
+            rip_missing.append("whipper")
+        if not cdpara:
+            rip_missing.append("cdparanoia")
+        if not has_flac:
+            rip_missing.append("flac")
+    elif tool == "abcde":
+        if not shutil.which("abcde"):
+            rip_missing.append("abcde")
+        if not cdpara:
+            rip_missing.append("cdparanoia")
+        if not has_flac:
+            rip_missing.append("flac")
+    elif tool == "cdparanoia":
+        if not cdpara:
+            rip_missing.append("cdparanoia")
+        if not has_flac:
+            rip_missing.append("flac")
+    else:
+        if not any(shutil.which(t) for t in RIP_BACKENDS) and not (cdpara and has_flac):
+            rip_missing.append("whipper")
+        if not cdpara:
+            rip_missing.append("cdparanoia")
+        if not has_flac:
+            rip_missing.append("flac")
 
     return {"play": play_missing, "rip": rip_missing}
 
@@ -441,9 +720,90 @@ def find_mountpoint(device_path: str) -> str:
     return ""
 
 
-def probe(skip_ioctl: bool = False, previous: dict = None) -> dict:
-    """Inspect the optical drive and inserted disc."""
-    item = select_drive(list_drives())
+def _classify_video_entries(names) -> str:
+    upper = {str(n).upper() for n in names}
+    if "VIDEO_TS" in upper:
+        return "dvd"
+    if "BDMV" in upper:
+        return "bluray"
+    if "MPEGAV" in upper or "VCD" in upper or "SVCD" in upper:
+        return "vcd"
+    return ""
+
+
+def detect_video_dir(mountpoint: str) -> str:
+    """Detect DVD-Video (VIDEO_TS), Blu-ray (BDMV), or VCD/SVCD in a mounted disc root."""
+    if not mountpoint:
+        return ""
+    try:
+        root = Path(mountpoint)
+        if not root.is_dir():
+            return ""
+        names = [entry.name for entry in list(root.iterdir())[:128]]
+        return _classify_video_entries(names)
+    except OSError:
+        return ""
+
+
+def parse_iso9660_root_names(pvd: bytes, root_dir: bytes) -> list:
+    """Extract top-level directory/file names from ISO9660 root directory bytes."""
+    if len(pvd) < 190 or pvd[0] != 1 or pvd[1:7] != b"CD001\x01":
+        return []
+    names = []
+    pos = 0
+    total = len(root_dir)
+    while pos < total:
+        rec_len = root_dir[pos]
+        if rec_len == 0:
+            next_sector = ((pos // 2048) + 1) * 2048
+            if next_sector <= pos or next_sector >= total:
+                break
+            pos = next_sector
+            continue
+        if pos + 33 > total or pos + rec_len > total:
+            break
+        name_len = root_dir[pos + 32]
+        if pos + 33 + name_len <= pos + rec_len and name_len > 0:
+            raw_name = root_dir[pos + 33 : pos + 33 + name_len]
+            if raw_name not in (b"\x00", b"\x01"):
+                text = raw_name.decode("ascii", "ignore").split(";")[0].rstrip(".")
+                if text:
+                    names.append(text)
+        pos += rec_len
+    return names
+
+
+def detect_video_iso9660(fd: int) -> str:
+    """Inspect ISO9660 root directory directly on an unmounted optical disc fd."""
+    if fd < 0:
+        return ""
+    try:
+        pvd = os.pread(fd, 2048, 16 * 2048)
+        if len(pvd) < 190 or pvd[0] != 1 or pvd[1:7] != b"CD001\x01":
+            return ""
+        extent_lba = struct.unpack_from("<I", pvd, 158)[0]
+        data_len = struct.unpack_from("<I", pvd, 166)[0]
+        if extent_lba <= 0 or extent_lba > 0x1000000 or data_len <= 0:
+            return ""
+        read_len = min(data_len, 65536)
+        root_dir = os.pread(fd, read_len, extent_lba * 2048)
+        return _classify_video_entries(parse_iso9660_root_names(pvd, root_dir))
+    except OSError:
+        return ""
+
+
+def detect_video_format(fd: int, mountpoint: str) -> str:
+    fmt = detect_video_dir(mountpoint)
+    if fmt:
+        return fmt
+    return detect_video_iso9660(fd)
+
+
+def probe(skip_ioctl: bool = False, previous: dict = None, preferred_device: str = "") -> dict:
+    """Inspect the selected optical drive and inserted disc, plus list all connected drives."""
+    items = list_drives()
+    drives = enumerate_drives(items)
+    item = select_drive(items, preferred_device=preferred_device)
     state = {
         "present": bool(item),
         "path": "",
@@ -452,7 +812,9 @@ def probe(skip_ioctl: bool = False, previous: dict = None) -> dict:
         "slotLoading": False,
         "writable": False,
         "opticalGroup": in_optical_group(),
+        "drives": drives,
         "kind": "none",
+        "videoFormat": "",
         "status": "disconnected",
         "title": "No drive connected",
         "artist": "",
@@ -496,7 +858,7 @@ def probe(skip_ioctl: bool = False, previous: dict = None) -> dict:
         if props and props.get("ID_CDROM_MEDIA") == "0" and previous.get("status") == "ready":
             return state
         for key in (
-            "slotLoading", "kind", "status", "title", "artist",
+            "slotLoading", "kind", "videoFormat", "status", "title", "artist",
             "discId", "releaseId", "coverPath", "tracks", "total", "mountpoint",
         ):
             state[key] = previous.get(key, state[key])
@@ -536,10 +898,28 @@ def probe(skip_ioctl: bool = False, previous: dict = None) -> dict:
                     state["kind"] = "audio" if disc_type == 100 else "mixed"
                 state["total"] = round(sum(t["duration"] for t in tracks), 2)
 
-            fallback_title = "Audio CD" if state["kind"] in ("audio", "mixed") else "Data disc"
+            mountpoint = find_mountpoint(path)
+            state["mountpoint"] = mountpoint
+
+            if state["kind"] == "data":
+                video_fmt = detect_video_format(fd, mountpoint)
+                if video_fmt:
+                    state["kind"] = "video"
+                    state["videoFormat"] = video_fmt
+
+            if state["kind"] == "video":
+                fallback_title = {
+                    "dvd": "Video DVD",
+                    "bluray": "Blu-ray Disc",
+                    "vcd": "Video CD",
+                }.get(state["videoFormat"], "Video disc")
+            elif state["kind"] in ("audio", "mixed"):
+                fallback_title = "Audio CD"
+            else:
+                fallback_title = "Data disc"
+
             label = props.get("ID_FS_LABEL", "").replace("_", " ").strip()
             state["title"] = label or fallback_title
-            state["mountpoint"] = find_mountpoint(path)
         finally:
             os.close(fd)
     except PermissionError:
@@ -1407,6 +1787,7 @@ def current_rip_state() -> dict:
         jstate = str(job.get("state", "idle"))
 
     settings = read_settings()
+    config = load_config()
     last_rip_dir = str(settings.get("lastRipDir", ""))
     if last_rip_dir and not Path(last_rip_dir).is_dir():
         last_rip_dir = ""
@@ -1423,7 +1804,8 @@ def current_rip_state() -> dict:
         "seen": bool(job.get("seen")),
         "endedAt": int(job.get("updatedAt", 0) or 0),
         "lastRipDir": last_rip_dir,
-        "ripDir": str(DEFAULT_RIP_ROOT),
+        "ripDir": str(effective_rip_root(config=config)),
+        "tool": str(job.get("tool", "")),
         "log": log_lines(),
     }
 
@@ -1548,18 +1930,22 @@ class RipRunner:
                 return 127, str(exc)
 
             last_progress = None
+            last_logged = ""
             tail = ""
             seen_track = False
             for raw in iter_bounded_lines(self.child.stdout, MAX_LOG_LINE):
-                if log_bytes + len(raw) > MAX_LOG_BYTES:
-                    log.close()
-                    rotate_log(force=True)
-                    log = open_log_append()
-                    log_bytes = 0
-                log.write(raw)
-                log_bytes += len(raw)
                 line = raw.decode("utf-8", "replace")
-                tail = line.strip() or tail
+                stripped = line.strip()
+                if stripped and stripped != last_logged:
+                    last_logged = stripped
+                    if log_bytes + len(raw) > MAX_LOG_BYTES:
+                        log.close()
+                        rotate_log(force=True)
+                        log = open_log_append()
+                        log_bytes = 0
+                    log.write(raw)
+                    log_bytes += len(raw)
+                tail = stripped or tail
 
                 track_match = TRACK_PATTERN.search(line)
                 if track_match:
@@ -1620,17 +2006,118 @@ def newest_rip_subdir(root: Path, since: float) -> str:
     return newest
 
 
+def sanitize_filename(name: str, fallback: str = "Unknown") -> str:
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", str(name or "")).strip(" .")
+    while ".." in cleaned:
+        cleaned = cleaned.replace("..", "_")
+    cleaned = re.sub(r"_+", "_", cleaned)[:120].strip(" ._")
+    return cleaned or fallback
+
+
+def run_fast_rip(runner: RipRunner, device: str, out_root: Path, state: dict) -> tuple:
+    """Fast rip using cdparanoia + flac with cached MusicBrainz tags when available."""
+    cdpara_bin = has_cdparanoia()
+    if not cdpara_bin or not shutil.which("flac"):
+        return 127, "cdparanoia and flac are required for fast rip mode"
+
+    enriched = dict(state)
+    disc_id = state.get("discId", "")
+    if disc_id:
+        cache = read_json(MB_CACHE_PATH, {})
+        cached = cache.get(disc_id)
+        if isinstance(cached, dict) and cached.get("titles"):
+            enriched = apply_musicbrainz_metadata(state, cached)
+
+    audio_tracks = [t for t in enriched.get("tracks", []) if t.get("audio")]
+    if not audio_tracks:
+        return 1, "No audio tracks found on disc"
+
+    album = str(enriched.get("title") or "Audio CD")
+    artist = str(enriched.get("artist") or "")
+    folder_label = f"{artist} - {album}" if artist else f"{album} ({time.strftime('%Y-%m-%d_%H%M%S')})"
+    album_dir = out_root / sanitize_filename(folder_label, "Audio CD")
+    album_dir.mkdir(parents=True, exist_ok=True)
+
+    total = len(audio_tracks)
+    for idx, track in enumerate(audio_tracks, start=1):
+        if runner.cancelled or runner.timed_out:
+            return 1, "Rip interrupted"
+
+        t_num = int(track.get("number") or idx)
+        t_title = str(track.get("title") or f"Track {t_num:02d}")
+        wav_path = album_dir / f".omadisc-track-{t_num:02d}.wav"
+        flac_name = f"{t_num:02d} - {sanitize_filename(t_title, f'Track {t_num:02d}')}.flac"
+        flac_path = album_dir / flac_name
+
+        overall_start = int(((idx - 1) / total) * 100)
+        update_job(
+            progress=overall_start,
+            track=idx,
+            trackTotal=total,
+            trackPhase="reading",
+            trackProgress=0,
+        )
+        code, tail = runner.run(
+            [cdpara_bin, "-d", device, str(t_num), str(wav_path)],
+            cwd=str(album_dir),
+        )
+        if code != 0 or runner.cancelled or runner.timed_out:
+            wav_path.unlink(missing_ok=True)
+            return code or 1, tail or f"cdparanoia failed on track {t_num}"
+
+        overall_mid = int((((idx - 1) + 0.5) / total) * 100)
+        update_job(
+            progress=overall_mid,
+            track=idx,
+            trackTotal=total,
+            trackPhase="verifying",
+            trackProgress=50,
+        )
+        flac_cmd = [
+            "flac", "--best", "--silent", "-f",
+            f"-T=TITLE={t_title}",
+            f"-T=ALBUM={album}",
+            f"-T=TRACKNUMBER={t_num:02d}",
+            f"-T=TRACKTOTAL={total:02d}",
+        ]
+        if artist:
+            flac_cmd.append(f"-T=ARTIST={artist}")
+        flac_cmd += ["-o", str(flac_path), str(wav_path)]
+        code, tail = runner.run(flac_cmd, cwd=str(album_dir))
+        wav_path.unlink(missing_ok=True)
+        if code != 0 or runner.cancelled or runner.timed_out:
+            return code or 1, tail or f"flac failed on track {t_num}"
+
+        overall_done = int((idx / total) * 100)
+        update_job(
+            progress=overall_done,
+            track=idx,
+            trackTotal=total,
+            trackPhase="verifying",
+            trackProgress=100,
+        )
+
+    return 0, str(album_dir)
+
+
 def cmd_rip(args) -> int:
     if rip_is_running():
         print("A rip job is already running.", file=sys.stderr)
         return EXIT_BUSY
 
+    config = load_config()
+    requested_tool = (getattr(args, "tool", None) or config.get("ripTool") or "auto").strip().lower()
+    if requested_tool not in RIP_TOOL_IDS:
+        requested_tool = "auto"
+
+    state = {}
     if not fake_rip_enabled():
-        missing = missing_tools()["rip"]
+        missing = missing_tools(rip_tool=requested_tool)["rip"]
         if missing:
             print("Missing tools: " + ", ".join(missing), file=sys.stderr)
             return EXIT_MISSING_DEPS
-        state = probe()
+        preferred = args.device or config.get("selectedDrive", "")
+        state = probe(preferred_device=preferred)
         if not state["present"]:
             print("No optical drive connected.", file=sys.stderr)
             return EXIT_NO_DISC
@@ -1644,25 +2131,29 @@ def cmd_rip(args) -> int:
     else:
         device = args.device or "/dev/null"
 
-    out_root = Path(os.path.expanduser(args.out)) if args.out else DEFAULT_RIP_ROOT
+    out_root = effective_rip_root(override=args.out or "", config=config)
     out_root.mkdir(parents=True, exist_ok=True)
     started = time.time()
+    active_tool = "fake" if fake_rip_enabled() else resolve_rip_tool(requested_tool)
 
     if fake_rip_enabled():
         command = fake_rip_command()
-    elif shutil.which("whipper"):
+    elif active_tool == "whipper":
         command = [
             "whipper", "cd", "-d", device, "rip", "--unknown",
             "--output-directory", str(out_root),
         ]
-    else:
+    elif active_tool == "abcde":
         command = ["abcde", "-d", device, "-o", "flac", "-N", "-x"]
+    else:
+        command = None
 
     with RipRunner() as runner:
         identity = set_job(
             "running",
             progress=None,
             device=device,
+            tool=active_tool,
             outputDir="",
             track=0,
             trackTotal=0,
@@ -1671,7 +2162,10 @@ def cmd_rip(args) -> int:
             lastError="",
         )
         notify("Ripping audio CD…", "Saving FLAC files to " + str(out_root).replace(str(Path.home()), "~"))
-        code, tail = runner.run(command, cwd=str(out_root))
+        if command is None:
+            code, tail = run_fast_rip(runner, device, out_root, state)
+        else:
+            code, tail = runner.run(command, cwd=str(out_root))
 
         if runner.timed_out:
             finish_job(
@@ -1690,12 +2184,40 @@ def cmd_rip(args) -> int:
             notify("Couldn't rip CD", "Open OmaDisc to view the log.", urgent=True)
             return EXIT_OTHER
 
-        out_dir = newest_rip_subdir(out_root, started) or str(out_root)
+        if command is None and tail and Path(tail).is_dir():
+            out_dir = tail
+        else:
+            out_dir = newest_rip_subdir(out_root, started) or str(out_root)
         finish_job(identity, state="done", progress=100, outputDir=out_dir, lastError="")
         if not fake_rip_enabled():
             update_settings(lastRipDir=out_dir)
         notify("Rip complete", "Saved to " + out_dir.replace(str(Path.home()), "~"))
         return EXIT_OK
+
+
+def cmd_pick_rip_dir() -> int:
+    """Open an optional desktop folder picker (zenity/kdialog) and persist the chosen rip folder."""
+    picker = detect_folder_picker()
+    if not picker:
+        return EXIT_MISSING_DEPS
+    current = str(effective_rip_root())
+    if picker == "zenity":
+        cmd = [
+            "zenity", "--file-selection", "--directory",
+            "--title=Select FLAC rip destination",
+            f"--filename={current.rstrip('/')}/",
+        ]
+    else:
+        cmd = ["kdialog", "--getexistingdirectory", current, "--title", "Select FLAC rip destination"]
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    except (OSError, subprocess.TimeoutExpired):
+        return EXIT_OTHER
+    chosen = res.stdout.strip()
+    if res.returncode == 0 and chosen and "\x00" not in chosen:
+        save_config({"ripDir": chosen})
+        return EXIT_OK
+    return EXIT_CANCELLED
 
 
 def cmd_cancel() -> int:
@@ -1902,8 +2424,79 @@ def cleanup_stale_mpv(ipc_path: Path) -> None:
         pass
 
 
+def build_audio_player_command(player_id: str, device: str, track_number: int = 1) -> list:
+    """Build a strictly allowlisted argv list to launch an external audio CD player."""
+    pid = str(player_id or "mpv").strip().lower()
+    if pid not in AUDIO_PLAYER_MAP:
+        raise ValueError("Unsupported audio player.")
+    if not DEVICE_RE.fullmatch(str(device or "")):
+        raise ValueError("Invalid optical drive device.")
+    track = max(1, int(track_number or 1))
+    binary = AUDIO_PLAYER_MAP[pid]["binary"]
+    if not shutil.which(binary):
+        raise ValueError(f"{AUDIO_PLAYER_MAP[pid]['label']} is not installed.")
+
+    if pid == "vlc":
+        cmd = ["vlc", f"cdda://{device}"]
+        if track > 1:
+            cmd.append(f":cdda-track={track}")
+        return cmd
+    if pid == "celluloid":
+        return ["celluloid", f"--mpv-cdda-device={device}", f"--mpv-start=#{track}", "cdda://"]
+    if pid == "audacious":
+        return ["audacious", f"cdda://{device}"]
+    if pid == "deadbeef":
+        return ["deadbeef", f"cdda://{device}"]
+    if pid == "smplayer":
+        return ["smplayer", f"cdda://{track}", "-cdrom-device", device]
+    if pid == "strawberry":
+        return ["strawberry", f"cdda://{device}"]
+    return ["mpv", f"--cdda-device={device}", f"--start=#{track}", "cdda://"]
+
+
+def build_video_player_command(player_id: str, device: str, video_format: str = "dvd") -> list:
+    """Build a strictly allowlisted argv list to open a video disc (DVD/Blu-ray/VCD)."""
+    pid = resolve_video_player(player_id)
+    if pid not in VIDEO_PLAYER_MAP:
+        raise ValueError("Unsupported video player.")
+    if not DEVICE_RE.fullmatch(str(device or "")):
+        raise ValueError("Invalid optical drive device.")
+    spec = VIDEO_PLAYER_MAP[pid]
+    if not shutil.which(spec["binary"]):
+        raise ValueError(f"{spec['label']} is not installed.")
+    fmt = str(video_format or "dvd").strip().lower()
+
+    if pid == "vlc":
+        scheme = {"bluray": "bluray", "vcd": "vcd"}.get(fmt, "dvd")
+        return ["vlc", f"{scheme}://{device}"]
+    if pid == "mpv":
+        if fmt == "bluray":
+            return ["mpv", f"--bluray-device={device}", "bd://"]
+        if fmt == "vcd":
+            return ["mpv", f"--cdrom-device={device}", "vcd://"]
+        return ["mpv", f"--dvd-device={device}", "dvd://"]
+    if pid == "celluloid":
+        if fmt == "bluray":
+            return ["celluloid", f"--mpv-bluray-device={device}", "bd://"]
+        if fmt == "vcd":
+            return ["celluloid", f"vcd://{device}"]
+        return ["celluloid", f"--mpv-dvd-device={device}", "dvd://"]
+    if pid == "haruna":
+        scheme = {"bluray": "bd", "vcd": "vcd"}.get(fmt, "dvd")
+        return ["haruna", f"{scheme}://{device}"]
+    if pid == "smplayer":
+        if fmt == "bluray":
+            return ["smplayer", f"br://{device}"]
+        if fmt == "vcd":
+            return ["smplayer", f"vcd://{device}"]
+        return ["smplayer", "dvd://1", "-dvd-device", device]
+    if pid == "totem":
+        return ["totem", f"dvd://{device}"]
+    raise ValueError("Unsupported video player.")
+
+
 class Player:
-    def __init__(self, resolver: MetadataResolver = None):
+    def __init__(self, resolver: MetadataResolver = None, config: dict = None):
         self.process = None
         self.loaded = False
         self.volume = 100
@@ -1913,6 +2506,7 @@ class Player:
         self.ipc = RUNTIME / "mpv.sock"
         self.log = None
         self.resolver = resolver
+        self.config = dict(config) if isinstance(config, dict) else load_config()
 
     def commands(self, commands: list, timeout: float = 1.5) -> list:
         with socket.socket(socket.AF_UNIX) as client:
@@ -2042,8 +2636,17 @@ class Player:
         value = request.get("value")
 
         if action == "config" and isinstance(value, dict):
+            prev_drive = self.config.get("selectedDrive", "")
+            prev_player = self.config.get("audioPlayer", "mpv")
+            default_mb = self.resolver.enabled if self.resolver is not None else True
+            self.config = save_config(value, default_musicbrainz=default_mb)
             if self.resolver is not None and "musicbrainz" in value:
-                self.resolver.set_enabled(bool(value["musicbrainz"]))
+                self.resolver.set_enabled(bool(self.config["musicbrainz"]))
+            if (
+                self.config.get("selectedDrive", "") != prev_drive
+                or self.config.get("audioPlayer", "mpv") != prev_player
+            ):
+                self.stop()
         elif action == "refresh":
             if self.resolver is not None:
                 self.resolver.invalidate(state.get("discId", ""))
@@ -2055,7 +2658,25 @@ class Player:
             if rip_is_running():
                 raise ValueError("Cannot play audio while ripping.")
             index = int(value or 0)
-            if action == "play" and self.loaded:
+            audio_player = self.config.get("audioPlayer", "mpv")
+            if audio_player != "mpv":
+                tracks = state.get("tracks") or []
+                if state.get("kind") not in ("audio", "mixed") or not tracks:
+                    raise ValueError("Insert an audio CD to play music.")
+                if not 0 <= index < len(tracks) or not tracks[index]["audio"]:
+                    raise ValueError("This is not an audio track.")
+                self.stop()
+                track_num = int(tracks[index].get("number") or (index + 1))
+                cmd = build_audio_player_command(audio_player, state["path"], track_num)
+                append_player_log(f"Launching external player: {' '.join(cmd)}")
+                subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+            elif action == "play" and self.loaded:
                 self.commands([["cycle", "pause"]], timeout=2.0)
             elif self.loaded and action == "track":
                 if not 0 <= index < len(state["tracks"]) or not state["tracks"][index]["audio"]:
@@ -2084,11 +2705,44 @@ class Player:
                 self.commands([["seek", seconds, "absolute+exact"]])
         elif action == "stop":
             self.stop()
+        elif action == "open-video":
+            if rip_is_running():
+                raise ValueError("Cancel the active rip before opening video.")
+            if not state.get("present") or not Path(state.get("path", "")).exists():
+                raise ValueError("No optical drive connected.")
+            if state.get("kind") != "video":
+                raise ValueError("Insert a video disc (DVD, Blu-ray, or VCD) to open video.")
+            requested_player = str(value or "").strip().lower() or self.config.get("videoPlayer", "auto")
+            cmd = build_video_player_command(
+                requested_player,
+                state["path"],
+                state.get("videoFormat", "dvd"),
+            )
+            self.stop()
+            append_player_log(f"Opening video disc: {' '.join(cmd)}")
+            subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        elif action == "pick-rip-dir":
+            if not detect_folder_picker():
+                raise ValueError("No folder picker installed (zenity or kdialog). Edit the path directly.")
+            subprocess.Popen(
+                [sys.executable, str(Path(__file__).resolve()), "pick-rip-dir"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
         elif action == "rip":
             if rip_is_running():
                 raise ValueError("A rip job is already running.")
+            rip_tool = self.config.get("ripTool", "auto")
             if not fake_rip_enabled():
-                missing = missing_tools()["rip"]
+                missing = missing_tools(rip_tool=rip_tool)["rip"]
                 if missing:
                     raise ValueError("Missing rip tools: " + ", ".join(missing))
                 if not state["present"] or not Path(state["path"]).exists():
@@ -2101,8 +2755,15 @@ class Player:
             cmd = [sys.executable, str(Path(__file__).resolve()), "rip"]
             if state.get("path"):
                 cmd += ["--device", state["path"]]
+            out_override = ""
             if isinstance(value, str) and value.strip():
-                cmd += ["--out", value.strip()]
+                out_override = value.strip()
+            elif self.config.get("ripDir"):
+                out_override = self.config["ripDir"]
+            if out_override:
+                cmd += ["--out", out_override]
+            if rip_tool and rip_tool != "auto":
+                cmd += ["--tool", rip_tool]
             subprocess.Popen(
                 cmd,
                 stdin=subprocess.DEVNULL,
@@ -2139,12 +2800,12 @@ class Player:
             if action == "close-tray" and state.get("slotLoading"):
                 raise ValueError("Slot-loading drives do not have a motorized tray.")
             if action == "open-files":
-                if state["kind"] not in ("data", "mixed"):
+                if state["kind"] not in ("data", "mixed", "video"):
                     raise ValueError("This disc has no data filesystem.")
                 mount = state["mountpoint"]
                 if not mount:
                     run_checked(["udisksctl", "mount", "--no-user-interaction", "-b", state["path"]])
-                    mount = probe()["mountpoint"]
+                    mount = probe(preferred_device=state["path"])["mountpoint"]
                 if not mount:
                     raise ValueError("Could not find the mounted disc.")
                 subprocess.Popen(
@@ -2212,10 +2873,11 @@ def watch(musicbrainz_enabled: bool = True) -> None:
     control.unlink(missing_ok=True)
     # Clean up any mpv orphaned by a previous shell reload before claiming the drive.
     cleanup_stale_mpv(RUNTIME / "mpv.sock")
-    resolver = MetadataResolver(enabled=musicbrainz_enabled)
-    player = Player(resolver=resolver)
+    config = load_config(default_musicbrainz=musicbrainz_enabled)
+    resolver = MetadataResolver(enabled=config["musicbrainz"])
+    player = Player(resolver=resolver, config=config)
     ripping = rip_is_running()
-    state = probe(skip_ioctl=ripping)
+    state = probe(skip_ioctl=ripping, preferred_device=player.config.get("selectedDrive", ""))
     scanned = time.monotonic()
     drive_lost_since = None
 
@@ -2226,6 +2888,17 @@ def watch(musicbrainz_enabled: bool = True) -> None:
         try:
             while running:
                 now = time.monotonic()
+                # Pick up external settings updates (e.g. from async folder picker).
+                disk_config = load_config(default_musicbrainz=musicbrainz_enabled)
+                if disk_config != player.config:
+                    prev_drive = player.config.get("selectedDrive", "")
+                    player.config = disk_config
+                    resolver.set_enabled(bool(disk_config["musicbrainz"]))
+                    if disk_config.get("selectedDrive", "") != prev_drive:
+                        player.stop()
+                        scanned = 0.0
+
+                preferred_device = player.config.get("selectedDrive", "")
                 rip_info = current_rip_state()
                 ripping = rip_info["state"] == "running"
                 drive_busy = ripping or (player.process is not None)
@@ -2233,7 +2906,11 @@ def watch(musicbrainz_enabled: bool = True) -> None:
                 poll_interval = 2.0 if drive_busy else 3.5
                 if now - scanned > poll_interval:
                     try:
-                        new = probe(skip_ioctl=drive_busy, previous=state)
+                        new = probe(
+                            skip_ioctl=drive_busy,
+                            previous=state,
+                            preferred_device=preferred_device,
+                        )
                         if state["present"] and not new["present"]:
                             if drive_lost_since is None:
                                 drive_lost_since = now
@@ -2251,7 +2928,7 @@ def watch(musicbrainz_enabled: bool = True) -> None:
                             player.error = ""
                         state = new
                     except OSError:
-                        state = dict(state, present=False, tracks=[], kind="none", status="disconnected")
+                        state = dict(state, present=False, tracks=[], kind="none", videoFormat="", status="disconnected")
                         player.stop()
                     scanned = now
 
@@ -2266,7 +2943,16 @@ def watch(musicbrainz_enabled: bool = True) -> None:
                 snapshot = dict(enriched, **player.snapshot(enriched))
                 snapshot["error"] = player.error or enriched["error"]
                 snapshot["rip"] = rip_info
-                snapshot["missing"] = missing_tools()
+                snapshot["config"] = dict(player.config)
+                snapshot["audioPlayers"] = detect_audio_players()
+                snapshot["videoPlayers"] = detect_video_players()
+                snapshot["ripTools"] = detect_rip_tools()
+                snapshot["folderPicker"] = detect_folder_picker()
+                snapshot["playerLog"] = player_log_lines()
+                snapshot["missing"] = missing_tools(
+                    audio_player=player.config.get("audioPlayer", "mpv"),
+                    rip_tool=player.config.get("ripTool", "auto"),
+                )
                 snapshot["needsOpticalGroup"] = bool(enriched["present"] and not enriched["writable"])
                 snapshot["musicbrainz"] = resolver.enabled
                 snapshot["metadataStatus"] = meta_status
@@ -2293,19 +2979,31 @@ def watch(musicbrainz_enabled: bool = True) -> None:
                             buffer += part
                         req = json.loads(buffer.split(b"\n", 1)[0])
                         act = req.get("action")
-                        # Stop playback first before ejecting or ripping so /dev/sr* is released immediately.
-                        if act in ("eject", "close-tray", "rip"):
+                        # Stop playback first before ejecting, ripping, or opening video so /dev/sr* is released immediately.
+                        if act in ("eject", "close-tray", "rip", "open-video"):
                             player.stop()
                         # Avoid blocking /dev/sr* with TOC ioctls while mpv is streaming audio.
-                        need_probe = act in ("eject", "close-tray", "rip", "open-files", "refresh") or (
+                        need_probe = act in ("eject", "close-tray", "rip", "open-files", "open-video", "refresh") or (
                             act in ("play", "track") and (state.get("status") != "ready" or not state.get("tracks"))
                         )
                         if need_probe:
                             ripping_now = rip_is_running()
                             skip = ripping_now or (act == "refresh" and player.process is not None)
-                            state = probe(skip_ioctl=skip, previous=state)
+                            state = probe(
+                                skip_ioctl=skip,
+                                previous=state,
+                                preferred_device=player.config.get("selectedDrive", ""),
+                            )
                             scanned = time.monotonic()
+                        prev_drive = player.config.get("selectedDrive", "")
                         player.action(req, state)
+                        if act == "config" and player.config.get("selectedDrive", "") != prev_drive:
+                            state = probe(
+                                skip_ioctl=rip_is_running(),
+                                previous=None,
+                                preferred_device=player.config.get("selectedDrive", ""),
+                            )
+                            scanned = time.monotonic()
                         client.sendall(b'{"ok":true}\n')
                     except (OSError, ValueError, TypeError, subprocess.TimeoutExpired) as exc:
                         player.error = str(exc)
@@ -2338,9 +3036,11 @@ def main() -> int:
     p_rip = sub.add_parser("rip", help="rip inserted audio CD to FLAC")
     p_rip.add_argument("--device")
     p_rip.add_argument("--out")
+    p_rip.add_argument("--tool")
 
     sub.add_parser("cancel", help="cancel active rip job")
     sub.add_parser("ack", help="mark finished rip job as seen")
+    sub.add_parser("pick-rip-dir", help="open desktop folder picker for rip destination")
 
     p_resolve = sub.add_parser("resolve", help=argparse.SUPPRESS)
     p_resolve.add_argument("host")
@@ -2364,6 +3064,8 @@ def main() -> int:
             return cmd_cancel()
         if cmd == "ack":
             return cmd_ack()
+        if cmd == "pick-rip-dir":
+            return cmd_pick_rip_dir()
         if cmd == "resolve":
             infos = socket.getaddrinfo(args.host, args.port, 0, socket.SOCK_STREAM)
             payload = [
