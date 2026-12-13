@@ -32,6 +32,7 @@
 ## Tested Hardware
 - **Apple USB SuperDrive (A1379)** — `Apple SuperDrive`, rev `2.00`, USB ID `05ac:1500` (slot-loading).
   - Slot-loading drives report `CDS_TRAY_OPEN` when empty; detected via `is_slot_loading_drive()` so "Close tray" is never shown and empty state displays `"No disc"` (`"Sem disco"` in `pt-BR`).
+- **Dell USB Slim DVD+/-RW Drive (DW316)** — `Dell DVD+/-RW DW316`, rev `AD11`, USB ID `413c:901a` (tray-loading).
 
 ## User Design Preferences
 - 3-tab popup (`Playback`, `Rip`, `Settings`, switchable via click or `1`/`2`/`3`) with Disc Deck visual style (hero artwork on right, tracklist below).

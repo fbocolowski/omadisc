@@ -93,6 +93,7 @@ Click the disc icon on the bar to open the popup. Use `1`, `2`, `3` (or click th
 | Drive | USB / Bus | Mechanism | Status | Notes |
 | --- | --- | --- | --- | --- |
 | **Apple USB SuperDrive (A1379)** (`Apple SuperDrive`, rev `2.00`, USB ID `05ac:1500`) | USB | Slot-loading | Tested | Audio CD playback, MusicBrainz + cover art, FLAC ripping (`whipper`), eject, slot-loading detection |
+| **Dell USB Slim DVD+/-RW Drive (DW316)** (`Dell DVD+/-RW DW316`, rev `AD11`, USB ID `413c:901a`) | USB | Tray-loading | Tested | Multi-drive selection, audio CD & video DVD playback, MusicBrainz + cover art, FLAC ripping, tray eject |
 
 Have another internal or external optical drive? **Please test OmaDisc with your hardware and open a Pull Request to add your model to this table!**
 
