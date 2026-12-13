@@ -5,7 +5,7 @@
   "version": "1.1.0",
   "author": "fbocolowski",
   "license": "MIT",
-  "description": "Audio CD player, optical drive controls, MusicBrainz track lookup, and one-click FLAC ripping for the Omarchy bar.",
+  "description": "Audio CD player, video DVD launcher, multi-drive controls, MusicBrainz lookup, and FLAC ripping for the Omarchy bar.",
   "kinds": [
     "bar-widget"
   ],
@@ -14,7 +14,7 @@
   },
   "barWidget": {
     "displayName": "OmaDisc",
-    "description": "Play audio CDs, browse data discs, eject trays, and rip audio CDs to FLAC.",
+    "description": "Play audio CDs, open video DVDs in VLC/mpv, browse data discs, switch optical drives, and rip audio CDs to FLAC.",
     "category": "Media",
     "allowMultiple": false,
     "defaultSection": "right",

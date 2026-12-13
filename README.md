@@ -2,7 +2,7 @@
 
 ![OmaDisc](preview.png)
 
-A native Omarchy bar plugin that combines an **audio CD player**, **optical drive controls**, **MusicBrainz metadata & album cover art**, and **one-click FLAC ripping** in a single widget.
+A native Omarchy bar plugin that combines an **audio CD player**, **video DVD/Blu-ray/VCD launcher**, **multi-drive optical controls**, **MusicBrainz metadata & album cover art**, and **configurable FLAC ripping** in a tabbed widget.
 
 ## Inspiration & Credits
 
@@ -13,10 +13,12 @@ This project was directly inspired by two MIT-licensed Omarchy plugins and combi
 
 ## Features
 
-- **Audio CD Player** — play/pause, previous/next track, exact seeking, volume percentage indicator (adjusted via `↑`/`↓` or scroll), live audio format/quality readout (`CDDA PCM · 16-bit / 44.1 kHz · 1411 kbps`), and an iridescent spinning disc that follows your Omarchy theme (including transparent and vertical bars).
-- **MusicBrainz & Cover Art** — computes the disc's MusicBrainz DiscID directly from the kernel TOC (no `libdiscid` required), fetches album title, artist, and track names from `musicbrainz.org`, and downloads front cover art from `coverartarchive.org` with local caching. Can be toggled off in settings.
-- **One-Click Rip to FLAC** — rips audio CDs to tagged FLAC files under `~/Music/rips/Artist/Album/` using `whipper` (or `abcde` as fallback), with per-track progress, diagnostics & rip log drawer, desktop notifications, and 2-click cancel confirmation. Rip jobs run in their own process group and survive closing the popup or restarting `omarchy-shell`.
-- **Optical Drives & Data Discs** — supports both tray and slot-loading drives (e.g. Apple SuperDrive), mounts data discs via `udisksctl`, opens them in your file manager (`xdg-open`), and cleanly stops playback and unmounts before ejection.
+- **Three-Tab Interface (`Playback` · `Rip` · `Settings`)** — cleanly separates playback controls, ripping workflow, and in-popup configuration, switchable by click or `1` / `2` / `3`.
+- **Audio CD Player & Choice of Players** — defaults to built-in `mpv` IPC playback (play/pause, previous/next track, exact seeking, `%` volume pill via `↑`/`↓` or scroll, and live audio quality readout `CDDA PCM · 16-bit / 44.1 kHz · 1411 kbps`), or switch in Settings to external players (`VLC`, `Celluloid`, `Audacious`, `DeaDBeeF`, `SMPlayer`, `Strawberry`). Optional **Playback Log** toggles via `L` or clicking `Log ▸`.
+- **Video Disc Detection (`VIDEO_TS`, `BDMV`, `VCD`/`SVCD`)** — automatically detects movie DVDs, Blu-rays, and Video CDs (even before mounting via ISO9660 root inspection, or when mounted) and lets you launch them directly with **VLC**, **mpv**, **Celluloid**, **Haruna**, **SMPlayer**, or **Videos**, plus browse the disc files.
+- **Multi-Drive Optical Selection** — lists all connected `/dev/sr*` drives in **Settings** (shown even when only one drive is connected) so you can choose a single active drive for playback, video, ripping, and ejection. Supports both tray and slot-loading drives (e.g., Apple SuperDrive).
+- **MusicBrainz & Cover Art** — computes the disc's MusicBrainz DiscID directly from the kernel TOC (no `libdiscid` required), fetches album title, artist, and track names from `musicbrainz.org`, and downloads front cover art from `coverartarchive.org` with local caching. Can be toggled in Settings.
+- **Configurable FLAC Ripping & Always-Visible Rip Log** — choose between **`Auto`**, **`whipper`** (AccurateRip bit-perfect), **`abcde`**, or **`cdparanoia + flac`** (fast direct extraction with MusicBrainz tags). Set your rip destination folder directly in **Settings** (defaults to `~/Music/rips`). The **Rip** tab keeps the live rip log always visible (including real-time `\r` progress updates) alongside 2-click cancel confirmation and desktop notifications. Rip jobs run in their own process group and survive closing the popup or restarting `omarchy-shell`.
 - **Configurable Bar Visibility** — show `always`, only when an optical `drive` is connected (default), or only when `media` is inserted.
 - **Live Translations** — ships English (`en`) and Brazilian Portuguese (`pt-BR`) catalogs via Omarchy's `Translations`.
 
@@ -36,8 +38,10 @@ OmaDisc drives existing Linux CLI tools and never installs packages or runs `sud
 omarchy pkg add mpv whipper flac cdparanoia
 ```
 
-- **Playback & Drive:** `mpv` (with CDDA support), `udisksctl`, `eject`, `xdg-open`, `wl-copy`
-- **Ripping:** `whipper` (or `abcde`), `cdparanoia`, `flac`
+- **Built-in Audio Playback & Drive:** `mpv` (with CDDA support), `udisksctl`, `eject`, `xdg-open`, `wl-copy`
+- **Optional External Audio / Video Players:** `vlc`, `celluloid`, `haruna`, `smplayer`, `audacious`, `deadbeef`, `strawberry`, `totem`
+- **Ripping:** `whipper`, `abcde`, and/or `cdparanoia` + `flac`
+- **Optional Folder Picker:** `zenity` or `kdialog` (paths can always be edited directly in Settings without these)
 
 If your user cannot access `/dev/sr*`, add yourself to the `optical` group and log out and back in:
 
@@ -47,30 +51,42 @@ sudo usermod -aG optical $USER
 
 ## Usage & Controls
 
-Click the disc icon on the bar to open the player popup. Insert an audio CD and press Play, click a track, or press `F` to rip to FLAC.
+Click the disc icon on the bar to open the popup. Use `1`, `2`, `3` (or click the tab bar) to move between **Playback**, **Rip**, and **Settings**.
 
 | Action | Control |
 | --- | --- |
-| Play or pause | `Space`, Play button, or middle-click the bar icon |
-| Previous / next track | `←` / `→` or skip buttons |
-| Seek | Click or drag the progress slider |
+| Switch tabs (`Playback` / `Rip` / `Settings`) | `1`, `2`, `3` or click tab |
+| Play or pause / Open video disc | `Space`, Play / Open with player button, or middle-click the bar icon |
+| Previous / next track | `←` / `→` or skip buttons (`mpv` built-in mode) |
+| Seek | Click or drag the progress slider (`mpv` built-in mode) |
 | Volume | `↑` / `↓`, scroll over the bar icon, or scroll over the `%` indicator |
-| Rip to FLAC / Cancel rip | `F` or Rip / Cancel button (press twice to confirm cancel) |
-| Toggle diagnostics & rip log | `L` or Log button |
+| Toggle Playback log | `L` or `Log ▸` button (Playback tab) |
+| Rip to FLAC / Cancel rip | `F` or Rip / Cancel button (press twice to confirm cancel; Rip log is always visible on the Rip tab) |
 | Refresh drive & metadata | `R` or `󰑐` header button |
 | Eject / close tray | Eject / Close tray button (tray-only drives) |
-| Browse data disc | Open files button |
+| Browse data / video disc files | Open files button |
 | Close popup | `Esc` or click outside |
 
 ## Settings
 
-Configured on the `io.github.fbocolowski.omadisc` widget entry in `~/.config/omarchy/shell.json` (or via Omarchy bar settings):
+### In-Popup Settings Tab (persisted in `~/.local/state/omadisc/settings.json`)
+
+| Setting | Default | Description |
+| --- | --- | --- |
+| **Optical drive** | Auto / connected drive | Select which connected `/dev/sr*` drive is active for playback, video, ripping, and eject (shown even with a single drive). |
+| **Audio CD player** | `mpv` (Built-in) | Choose integrated `mpv` or an external audio player (`VLC`, `Celluloid`, `Audacious`, `DeaDBeeF`, `SMPlayer`, `Strawberry`). |
+| **Video disc player** | `Auto` | Default player for DVD (`VIDEO_TS`), Blu-ray (`BDMV`), and VCD/SVCD discs (`VLC`, `mpv`, `Celluloid`, `Haruna`, `SMPlayer`, `Videos`). |
+| **Rip tool** | `Auto` | Choose `Auto`, `whipper` (AccurateRip), `abcde`, or `cdparanoia + flac` (fast direct mode). |
+| **Rip destination** | `~/Music/rips` | Editable destination folder with quick presets, folder opener, and optional `zenity`/`kdialog` browse dialog. |
+| **MusicBrainz lookup** | `On` | Toggle album/track metadata (`musicbrainz.org`) and front cover art (`coverartarchive.org`) lookups. |
+
+### Omarchy Bar Widget Settings (`~/.config/omarchy/shell.json`)
 
 | Setting | Default | Description |
 | --- | --- | --- |
 | `visibility` | `"drive"` | `"always"`, `"drive"` (only when drive connected), or `"media"` (only when disc inserted). |
-| `musicbrainzLookup` | `true` | Fetch album, artist, track titles (`musicbrainz.org`) and front cover art (`coverartarchive.org`) from the disc TOC. |
-| `ripDir` | `""` | Custom rip destination folder (blank defaults to `~/Music/rips`). |
+| `musicbrainzLookup` | `true` | Initial default for MusicBrainz & cover art lookup. |
+| `ripDir` | `""` | Fallback rip destination folder when not set in the in-popup Settings tab (blank defaults to `~/Music/rips`). |
 
 ## Tested Drives
 
@@ -97,9 +113,9 @@ Your ripped music under `~/Music/rips` is left untouched.
 
 ## Security
 
-OmaDisc runs **unsandboxed** inside `omarchy-shell` as the desktop user. It never runs `sudo`, never installs packages, and never spawns a second Quickshell process. Every external command (`python3`, `mpv`, `whipper`/`abcde`, `udisksctl`, `eject`, `xdg-open`, `wl-copy`, `omarchy-notification-send`/`notify-send`) is executed with an argument vector rather than through a shell.
+OmaDisc runs **unsandboxed** inside `omarchy-shell` as the desktop user. It never runs `sudo`, never installs packages, and never spawns a second Quickshell process. Every external command (`python3`, `mpv`, `vlc`, `celluloid`, `haruna`, `smplayer`, `audacious`, `deadbeef`, `strawberry`, `totem`, `whipper`, `abcde`, `cdparanoia`, `flac`, `udisksctl`, `eject`, `xdg-open`, `wl-copy`, `omarchy-notification-send`/`notify-send`) is validated against strict static allowlists (including `/dev/sr\d+` device validation) and executed with an argument vector rather than through a shell.
 
-- **Network:** limited to optional HTTPS lookups to `musicbrainz.org` (same-host TLS redirects only, 1 MB response cap) and `coverartarchive.org` / `archive.org` (HTTPS-only redirects, 2 MB cap, JPEG/PNG header validation), plus whatever `whipper`/`abcde` fetches during ripping. No telemetry.
+- **Network:** limited to optional HTTPS lookups to `musicbrainz.org` (same-host TLS redirects only, 1 MB response cap, total wall-clock deadlines across DNS/CONNECT/TLS/body) and `coverartarchive.org` / `archive.org` (HTTPS-only redirects, 2 MB cap, JPEG/PNG header validation), plus whatever `whipper`/`abcde` fetches during ripping. No telemetry.
 - **Runtime & state files:** stored strictly in user-private (`0700`) XDG directories (`$XDG_RUNTIME_DIR/omadisc`, `$XDG_STATE_HOME/omadisc`, `$XDG_CACHE_HOME/omadisc`) with `O_NOFOLLOW` symlink checks and atomic writes.
 - **UI text safety:** all disc and network metadata renders via `Text.PlainText` and tooltip values are markup-neutralized before reaching shell-owned sinks.
 
@@ -111,13 +127,15 @@ python3 tests/test_text_rendering.py
 omarchy plugin validate .
 omarchy agent look plugin . --set previewPreset=playing
 omarchy agent look plugin . --set previewPreset=ripping
+omarchy agent look plugin . --set previewPreset=video
+omarchy agent look plugin . --set previewPreset=settings
 ```
 
 Install a local checkout into Omarchy:
 
 ```bash
 mkdir -p ~/.config/omarchy/plugins/io.github.fbocolowski.omadisc
-cp -r manifest.json README.md LICENSE plugin ~/.config/omarchy/plugins/io.github.fbocolowski.omadisc/
+cp -r manifest.json README.md LICENSE preview.png plugin ~/.config/omarchy/plugins/io.github.fbocolowski.omadisc/
 omarchy-shell shell rescanPlugins && omarchy plugin list --json
 omarchy bar put io.github.fbocolowski.omadisc --section right
 ```
