@@ -19,44 +19,120 @@ Panel {
     readonly property string helper: String(Qt.resolvedUrl("disc_backend.py")).replace(/^file:\/\//, "")
     readonly property string homeDir: Quickshell.env("HOME") || ""
 
-    // Preview hook for `omarchy agent look plugin --set previewPreset=playing|ripping|data|empty|nodrive`.
+    // Preview hook for `omarchy agent look plugin --set previewPreset=playing|ripping|video|data|empty|nodrive|settings|multidrive`.
     property string previewPreset: ""
+    property int previewTab: -1
     property bool previewMode: previewPreset !== ""
 
     property var deckState: previewMode ? Model.previewDeckState(previewPreset) : Model.defaultDeckState()
+    property int activeTab: {
+        if (previewTab >= 0 && previewTab <= 2)
+            return previewTab;
+        if (previewPreset === "ripping")
+            return 1;
+        if (previewPreset === "settings" || previewPreset === "multidrive")
+            return 2;
+        return 0;
+    }
     property string commandError: ""
     property var queue: []
     property bool cancelArmed: false
-    property bool logExpanded: false
+    property bool playbackLogExpanded: false
     property bool refreshing: false
     property string copiedTag: ""
+    property string installHintPkg: ""
+    property string ripDirDraft: ""
+    property bool ripDirJustSaved: false
 
     onPreviewPresetChanged: {
-        if (previewPreset !== "")
+        if (previewPreset !== "") {
             deckState = Model.previewDeckState(previewPreset);
+            if (previewTab < 0) {
+                if (previewPreset === "ripping")
+                    activeTab = 1;
+                else if (previewPreset === "settings" || previewPreset === "multidrive")
+                    activeTab = 2;
+                else
+                    activeTab = 0;
+            }
+        }
     }
 
-    // --- Settings from ~/.config/omarchy/shell.json ---
+    onPreviewTabChanged: {
+        if (previewTab >= 0 && previewTab <= 2)
+            activeTab = previewTab;
+    }
+
+    // --- Settings from ~/.config/omarchy/shell.json (initial defaults) ---
     readonly property string visibilityMode: {
         var v = settings && settings.visibility ? String(settings.visibility) : "drive";
         return (v === "always" || v === "drive" || v === "media") ? v : "drive";
     }
-    readonly property bool musicbrainzEnabled: !(settings && settings.musicbrainzLookup === false)
-    readonly property string configuredRipDir: settings && settings.ripDir ? String(settings.ripDir) : ""
+    readonly property bool shellMusicbrainzDefault: !(settings && settings.musicbrainzLookup === false)
+    readonly property string shellRipDirDefault: settings && settings.ripDir ? String(settings.ripDir) : ""
 
-    onMusicbrainzEnabledChanged: {
-        if (!previewMode)
-            command("config", { "musicbrainz": musicbrainzEnabled });
+    // --- Live persisted configuration from backend settings.json ---
+    readonly property var deckConfig: (deckState && deckState.config) ? deckState.config : Model.defaultDeckState().config
+    readonly property string selectedDriveSetting: String(deckConfig.selectedDrive || "")
+    readonly property string audioPlayerId: String(deckConfig.audioPlayer || "mpv")
+    readonly property string videoPlayerId: String(deckConfig.videoPlayer || "auto")
+    readonly property string ripToolId: String(deckConfig.ripTool || "auto")
+    readonly property bool musicbrainzActive: deckConfig.musicbrainz !== undefined ? !!deckConfig.musicbrainz : shellMusicbrainzDefault
+    readonly property string configuredRipDir: {
+        var fromBackend = String(deckConfig.ripDir || "").trim();
+        if (fromBackend !== "")
+            return fromBackend;
+        return shellRipDirDefault;
+    }
+    readonly property string effectiveRipDirDisplay: {
+        if (configuredRipDir !== "")
+            return Model.shortenHome(configuredRipDir, homeDir);
+        var fallback = ripInfo.ripDir || "";
+        return fallback !== "" ? Model.shortenHome(fallback, homeDir) : "~/Music/rips";
     }
 
-    // --- Derived state ---
+    onEffectiveRipDirDisplayChanged: {
+        if (!ripDirInput.activeFocus)
+            ripDirDraft = effectiveRipDirDisplay;
+    }
+
+    Component.onCompleted: {
+        ripDirDraft = effectiveRipDirDisplay;
+    }
+
+    // --- Derived hardware & playback state ---
+    readonly property var drives: (deckState && Array.isArray(deckState.drives)) ? deckState.drives : []
+    readonly property var audioPlayers: (deckState && Array.isArray(deckState.audioPlayers)) ? deckState.audioPlayers : Model.defaultDeckState().audioPlayers
+    readonly property var videoPlayers: (deckState && Array.isArray(deckState.videoPlayers)) ? deckState.videoPlayers : Model.defaultDeckState().videoPlayers
+    readonly property var ripTools: (deckState && Array.isArray(deckState.ripTools)) ? deckState.ripTools : Model.defaultDeckState().ripTools
+    readonly property bool hasFolderPicker: String((deckState && deckState.folderPicker) || "") !== ""
+
     readonly property bool hasDrive: !!deckState.present
     readonly property bool slotLoading: !!deckState.slotLoading
     readonly property bool hasDisc: deckState.status === "ready"
     readonly property bool audio: deckState.kind === "audio" || deckState.kind === "mixed"
+    readonly property bool video: deckState.kind === "video"
+    readonly property string videoFormat: String(deckState.videoFormat || "")
     readonly property var tracks: deckState.tracks || []
     readonly property int trackIndex: Math.max(0, Math.min(tracks.length - 1, deckState.track || 0))
     readonly property var currentTrack: tracks.length ? tracks[trackIndex] : null
+    readonly property bool integratedAudioPlayer: audioPlayerId === "mpv"
+    readonly property string audioPlayerLabel: Model.playerLabel(audioPlayers, audioPlayerId, audioPlayerId)
+    readonly property var preferredVideoPlayerObj: Model.preferredVideoPlayer(deckState)
+    readonly property string preferredVideoPlayerLabel: String(preferredVideoPlayerObj.label || "VLC")
+    readonly property bool hasAnyVideoPlayer: {
+        for (let i = 0; i < videoPlayers.length; i++) {
+            if (videoPlayers[i].installed)
+                return true;
+        }
+        return false;
+    }
+    readonly property string ripToolLabel: {
+        if (ripToolId === "auto")
+            return strings.t("settings.auto");
+        return Model.playerLabel(ripTools, ripToolId, ripToolId);
+    }
+
     readonly property bool playing: !!deckState.playing
     readonly property int volumePercent: Math.round(Math.min(100, Math.max(0, Number(deckState.volume || 0))))
     readonly property string audioQualityText: (deckState.loaded && deckState.audioInfo && deckState.audioInfo.summary) ? String(deckState.audioInfo.summary) : ""
@@ -71,7 +147,8 @@ Panel {
     readonly property bool canRip: hasDrive && audio && !ripping && !deckState.needsOpticalGroup && hasRipTools
     readonly property bool canPlay: hasDrive && audio && !ripping && !deckState.loading && hasPlayTools
     readonly property bool canCloseTray: hasDrive && !slotLoading && deckState.status === "tray"
-    readonly property var diagnosticLog: Model.diagnosticLines(deckState, strings.t("rip.logEmpty"))
+    readonly property var playbackLog: Model.playbackLogLines(deckState, strings.t("playback.logEmpty"))
+    readonly property var ripLog: Model.ripLogLines(deckState, strings.t("rip.logEmpty"))
     readonly property string ripOutputShort: Model.shortenHome(ripInfo.outputDir || ripInfo.lastRipDir || "", homeDir)
 
     readonly property bool showRipOutcome: {
@@ -86,7 +163,8 @@ Panel {
 
     readonly property string effectiveError: commandError || deckState.error || (showRipOutcome && ripInfo.state === "failed" ? ripInfo.lastError : "")
     readonly property string errorFixKind: Model.errorFixKind(effectiveError)
-    readonly property string missingCommand: Model.missingInstallCommand(missingMap)
+    readonly property string missingPlayCommand: Model.missingInstallCommand({ "play": missingMap.play || [], "rip": [] })
+    readonly property string missingRipCommand: Model.missingInstallCommand({ "play": [], "rip": missingMap.rip || [] })
     readonly property string fixCommand: {
         if (errorFixKind === "offset")
             return "whipper offset find";
@@ -114,8 +192,16 @@ Panel {
             return strings.t("hero.reading");
         if (!hasDisc)
             return strings.t("hero.insert");
-        if (deckState.title && deckState.title !== "" && deckState.title !== "Audio CD" && deckState.title !== "Data disc" && deckState.title !== "No disc")
-            return deckState.title;
+        var raw = String(deckState.title || "");
+        if (raw !== "" && raw !== "Audio CD" && raw !== "Data disc" && raw !== "No disc" && raw !== "Video DVD" && raw !== "Blu-ray Disc" && raw !== "Video CD")
+            return raw;
+        if (video) {
+            if (videoFormat === "bluray")
+                return strings.t("hero.videoBluray");
+            if (videoFormat === "vcd")
+                return strings.t("hero.videoVcd");
+            return strings.t("hero.videoDvd");
+        }
         return audio ? strings.t("hero.audioCd") : strings.t("hero.dataDisc");
     }
 
@@ -178,10 +264,42 @@ Panel {
     }
 
     function adjustVolume(delta) {
-        if (!audio || ripping)
+        if (!audio || ripping || !integratedAudioPlayer)
             return;
         var next = Math.min(100, Math.max(0, volumePercent + delta));
         command("volume", next);
+    }
+
+    function updateConfig(patch) {
+        installHintPkg = "";
+        if (previewMode) {
+            const nextState = Object.assign({}, deckState);
+            const nextCfg = Object.assign({}, deckConfig, patch);
+            nextState.config = nextCfg;
+            if (patch.selectedDrive) {
+                for (let i = 0; i < drives.length; i++) {
+                    if (drives[i].path === patch.selectedDrive) {
+                        nextState.path = drives[i].path;
+                        nextState.model = drives[i].model;
+                        nextState.transport = drives[i].transport;
+                        break;
+                    }
+                }
+            }
+            deckState = nextState;
+            return;
+        }
+        command("config", patch);
+    }
+
+    function saveRipDir() {
+        var cleaned = String(ripDirDraft || "").trim();
+        if (cleaned === "~/Music/rips" || cleaned === (homeDir + "/Music/rips"))
+            cleaned = "";
+        updateConfig({ "ripDir": cleaned });
+        ripDirJustSaved = true;
+        ripDirSavedTimer.restart();
+        keys.forceActiveFocus();
     }
 
     function command(action, value) {
@@ -223,8 +341,10 @@ Panel {
             command("cancel-rip");
             return;
         }
-        if (canRip)
+        if (canRip) {
+            activeTab = 1;
             command("rip", configuredRipDir);
+        }
     }
 
     moduleName: "io.github.fbocolowski.omadisc"
@@ -249,6 +369,8 @@ Panel {
     onOpenedChanged: {
         if (opened) {
             cancelArmed = false;
+            installHintPkg = "";
+            ripDirDraft = effectiveRipDirDisplay;
             command("refresh");
         } else {
             cancelArmed = false;
@@ -264,7 +386,7 @@ Panel {
     Process {
         id: backend
 
-        command: root.musicbrainzEnabled
+        command: root.shellMusicbrainzDefault
             ? ["python3", root.helper, "watch"]
             : ["python3", root.helper, "watch", "--no-musicbrainz"]
         running: !root.previewMode
@@ -307,6 +429,12 @@ Panel {
         id: copiedTimer
         interval: 1800
         onTriggered: root.copiedTag = ""
+    }
+
+    Timer {
+        id: ripDirSavedTimer
+        interval: 1600
+        onTriggered: root.ripDirJustSaved = false
     }
 
     Process {
@@ -401,23 +529,40 @@ Panel {
         bar: root.bar
         open: root.opened && root.visible
         focusTarget: keys
-        contentWidth: fittedContentWidth(Commons.Style.space(480))
+        contentWidth: fittedContentWidth(Commons.Style.space(496))
         contentHeight: fittedContentHeight(body.implicitHeight)
 
         PanelKeyCatcher {
             id: keys
 
             anchors.fill: parent
-            onCloseRequested: root.close()
+            onCloseRequested: {
+                if (ripDirInput.activeFocus) {
+                    root.ripDirDraft = root.effectiveRipDirDisplay;
+                    keys.forceActiveFocus();
+                    return;
+                }
+                root.close();
+            }
             onTabRequested: function(direction) {
+                if (ripDirInput.activeFocus)
+                    return;
                 root.switchPanel(direction);
             }
             onActivateRequested: {
-                if (root.canPlay)
+                if (ripDirInput.activeFocus)
+                    return;
+                if (root.activeTab === 0 && root.canPlay)
                     root.command("play");
+                else if (root.activeTab === 0 && root.video && root.hasAnyVideoPlayer) {
+                    root.command("open-video", root.preferredVideoPlayerObj.id);
+                    root.close();
+                }
             }
             onMoveRequested: function(dx, dy) {
-                if (!root.audio || root.ripping)
+                if (ripDirInput.activeFocus)
+                    return;
+                if (root.activeTab !== 0 || !root.audio || root.ripping || !root.integratedAudioPlayer)
                     return;
                 if (dx)
                     root.command(dx > 0 ? "next" : "previous");
@@ -425,13 +570,21 @@ Panel {
                     root.adjustVolume(-dy * 5);
             }
             onTextKey: function(text) {
+                if (ripDirInput.activeFocus)
+                    return;
                 var lower = String(text || "").toLowerCase();
-                if (lower === "r")
+                if (lower === "1")
+                    root.activeTab = 0;
+                else if (lower === "2")
+                    root.activeTab = 1;
+                else if (lower === "3")
+                    root.activeTab = 2;
+                else if (lower === "r")
                     root.triggerRefresh();
                 else if (lower === "f" && (root.canRip || root.ripping))
                     root.triggerRipOrCancel();
-                else if (lower === "l")
-                    root.logExpanded = !root.logExpanded;
+                else if (lower === "l" && root.activeTab === 0)
+                    root.playbackLogExpanded = !root.playbackLogExpanded;
             }
 
             Flickable {
@@ -445,7 +598,7 @@ Panel {
                     id: body
 
                     width: parent.width
-                    spacing: Commons.Style.space(14)
+                    spacing: Commons.Style.space(12)
 
                     // --- Header ---
                     Item {
@@ -522,19 +675,73 @@ Panel {
                         }
 
                         PlainText {
-                            y: Commons.Style.space(25)
+                            y: Commons.Style.space(24)
                             width: parent.width
                             text: {
                                 if (!root.hasDrive)
                                     return strings.t("drive.none");
                                 var modelText = root.deckState.model || strings.t("drive.default");
+                                var dev = root.deckState.path ? " · " + root.deckState.path : "";
                                 var bus = root.deckState.transport ? " · " + String(root.deckState.transport).toUpperCase() : "";
-                                return modelText + bus;
+                                var countSuffix = root.drives.length > 1 ? " (" + root.drives.length + ")" : "";
+                                return modelText + dev + bus + countSuffix;
                             }
                             elide: Text.ElideRight
-                            color: root.muted
+                            color: driveHeaderMouse.containsMouse ? Commons.Color.accent : root.muted
                             font.family: Commons.Style.font.family
                             font.pixelSize: Commons.Style.font.bodySmall
+
+                            MouseArea {
+                                id: driveHeaderMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.activeTab = 2
+                            }
+                        }
+                    }
+
+                    // --- 3-Tab Segmented Bar: Playback | Rip | Settings ---
+                    Rectangle {
+                        width: parent.width
+                        height: Commons.Style.space(34)
+                        radius: Commons.Style.space(9)
+                        color: Commons.Util.alpha(Commons.Color.foreground, 0.05)
+
+                        Row {
+                            anchors.fill: parent
+                            anchors.margins: Commons.Style.space(3)
+                            spacing: Commons.Style.space(3)
+
+                            TabButton {
+                                width: (parent.width - Commons.Style.space(6)) / 3
+                                height: parent.height
+                                icon: "󰎈"
+                                label: strings.t("tabs.playback")
+                                selected: root.activeTab === 0
+                                onClicked: root.activeTab = 0
+                            }
+
+                            TabButton {
+                                width: (parent.width - Commons.Style.space(6)) / 3
+                                height: parent.height
+                                icon: "󰇚"
+                                label: root.ripping && root.ripInfo.progress !== null && root.ripInfo.progress !== undefined
+                                    ? strings.t("tabs.rip") + " " + root.ripInfo.progress + "%"
+                                    : strings.t("tabs.rip")
+                                selected: root.activeTab === 1
+                                pulsing: root.ripping
+                                onClicked: root.activeTab = 1
+                            }
+
+                            TabButton {
+                                width: (parent.width - Commons.Style.space(6)) / 3
+                                height: parent.height
+                                icon: "󰒓"
+                                label: strings.t("tabs.settings")
+                                selected: root.activeTab === 2
+                                onClicked: root.activeTab = 2
+                            }
                         }
                     }
 
@@ -542,530 +749,1013 @@ Panel {
                         foreground: root.fg
                     }
 
-                    // --- Hero (Cover art sleeve + spinning disc, or full disc when no cover) ---
-                    Item {
+                    // ============================================================
+                    // TAB 0: PLAYBACK / REPRODUÇÃO
+                    // ============================================================
+                    Column {
+                        visible: root.activeTab === 0
                         width: parent.width
-                        height: Math.max(Commons.Style.space(176), heroText.implicitHeight)
+                        spacing: Commons.Style.space(12)
 
-                        // Visual artwork on the right
+                        // --- Hero (Cover art sleeve + spinning disc, or full disc) ---
                         Item {
-                            id: artStage
+                            width: parent.width
+                            height: Math.max(Commons.Style.space(170), heroText.implicitHeight)
 
-                            anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: Math.min(Commons.Style.space(178), parent.width * 0.42)
-                            height: Commons.Style.space(160)
-
-                            // Full disc when no cover art is available
-                            Disc {
-                                visible: root.coverUrl === "" || coverImage.status !== Image.Ready
-                                anchors.centerIn: parent
-                                width: Math.min(parent.width, Commons.Style.space(156))
-                                height: width
-                                hasDisc: root.hasDisc || root.ripping
-                                spinning: root.discSpinning && root.opened
-                            }
-
-                            // Album cover sleeve + peeking spinning disc when cover art is loaded
                             Item {
-                                visible: root.coverUrl !== "" && coverImage.status === Image.Ready
-                                anchors.fill: parent
+                                id: artStage
+
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: Math.min(Commons.Style.space(172), parent.width * 0.40)
+                                height: Commons.Style.space(156)
 
                                 Disc {
-                                    anchors.right: parent.right
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: Commons.Style.space(124)
+                                    visible: root.coverUrl === "" || coverImage.status !== Image.Ready
+                                    anchors.centerIn: parent
+                                    width: Math.min(parent.width, Commons.Style.space(150))
                                     height: width
-                                    hasDisc: true
+                                    hasDisc: root.hasDisc || root.ripping
                                     spinning: root.discSpinning && root.opened
                                 }
 
-                                Rectangle {
-                                    anchors.left: parent.left
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: Commons.Style.space(130)
-                                    height: width
-                                    radius: Commons.Style.space(8)
-                                    clip: true
-                                    color: Commons.Util.alpha(Commons.Color.foreground, 0.08)
-                                    border.width: 1
-                                    border.color: Commons.Util.alpha(Commons.Color.foreground, 0.16)
+                                Item {
+                                    visible: root.coverUrl !== "" && coverImage.status === Image.Ready
+                                    anchors.fill: parent
 
-                                    Image {
-                                        id: coverImage
-                                        anchors.fill: parent
-                                        source: root.coverUrl
-                                        fillMode: Image.PreserveAspectCrop
-                                        asynchronous: true
-                                        smooth: true
+                                    Disc {
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: Commons.Style.space(120)
+                                        height: width
+                                        hasDisc: true
+                                        spinning: root.discSpinning && root.opened
+                                    }
+
+                                    Rectangle {
+                                        anchors.left: parent.left
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: Commons.Style.space(126)
+                                        height: width
+                                        radius: Commons.Style.space(8)
+                                        clip: true
+                                        color: Commons.Util.alpha(Commons.Color.foreground, 0.08)
+                                        border.width: 1
+                                        border.color: Commons.Util.alpha(Commons.Color.foreground, 0.16)
+
+                                        Image {
+                                            id: coverImage
+                                            anchors.fill: parent
+                                            source: root.coverUrl
+                                            fillMode: Image.PreserveAspectCrop
+                                            asynchronous: true
+                                            smooth: true
+                                        }
                                     }
                                 }
                             }
-                        }
 
-                        Column {
-                            id: heroText
+                            Column {
+                                id: heroText
 
-                            width: parent.width - artStage.width - Commons.Style.space(12)
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: Commons.Style.space(6)
+                                width: parent.width - artStage.width - Commons.Style.space(12)
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: Commons.Style.space(6)
 
-                            Rectangle {
-                                width: badge.implicitWidth + Commons.Style.space(20)
-                                height: Commons.Style.space(23)
-                                radius: height / 2
-                                color: Commons.Util.alpha(Commons.Color.accent, 0.12)
+                                Rectangle {
+                                    width: badge.implicitWidth + Commons.Style.space(20)
+                                    height: Commons.Style.space(23)
+                                    radius: height / 2
+                                    color: Commons.Util.alpha(Commons.Color.accent, 0.12)
+
+                                    PlainText {
+                                        id: badge
+
+                                        anchors.centerIn: parent
+                                        text: {
+                                            if (root.deckState.kind === "mixed")
+                                                return strings.t("badge.mixed");
+                                            if (root.audio)
+                                                return strings.t("badge.audio");
+                                            if (root.video) {
+                                                if (root.videoFormat === "bluray")
+                                                    return strings.t("badge.videoBluray");
+                                                if (root.videoFormat === "vcd")
+                                                    return strings.t("badge.videoVcd");
+                                                return strings.t("badge.videoDvd");
+                                            }
+                                            if (root.hasDisc)
+                                                return strings.t("badge.data");
+                                            return strings.t("badge.drive");
+                                        }
+                                        color: Commons.Color.accent
+                                        font.family: Commons.Style.font.family
+                                        font.pixelSize: Commons.Style.font.caption
+                                        font.letterSpacing: 0.8
+                                    }
+                                }
 
                                 PlainText {
-                                    id: badge
+                                    width: parent.width
+                                    text: root.heroTitle
+                                    wrapMode: Text.Wrap
+                                    maximumLineCount: 2
+                                    elide: Text.ElideRight
+                                    color: root.fg
+                                    font.family: Commons.Style.font.family
+                                    font.pixelSize: Commons.Style.font.display
+                                    font.bold: true
+                                }
 
-                                    anchors.centerIn: parent
-                                    text: root.deckState.kind === "mixed"
-                                        ? strings.t("badge.mixed")
-                                        : root.audio
-                                            ? strings.t("badge.audio")
-                                            : root.hasDisc
-                                                ? strings.t("badge.data")
-                                                : strings.t("badge.drive")
+                                PlainText {
+                                    width: parent.width
+                                    visible: text !== ""
+                                    text: root.deckState.artist || ""
+                                    elide: Text.ElideRight
+                                    color: root.muted
+                                    font.family: Commons.Style.font.family
+                                    font.pixelSize: Commons.Style.font.body
+                                }
+
+                                PlainText {
+                                    width: parent.width
+                                    visible: root.hasDisc
+                                    text: root.audio
+                                        ? strings.tn("hero.tracksSummary", root.tracks.length)
+                                            .arg(Commons.I18n.formatNumber(root.tracks.length))
+                                            .arg(Model.timeLabel(root.deckState.total))
+                                        : root.video
+                                            ? strings.t("hero.videoHint")
+                                            : strings.t("hero.dataHint")
+                                    wrapMode: Text.Wrap
+                                    color: root.muted
+                                    font.family: Commons.Style.font.family
+                                    font.pixelSize: Commons.Style.font.bodySmall
+                                }
+
+                                PlainText {
+                                    width: parent.width
+                                    visible: root.metadataLoading
+                                    text: strings.t("hero.lookup")
                                     color: Commons.Color.accent
                                     font.family: Commons.Style.font.family
                                     font.pixelSize: Commons.Style.font.caption
-                                    font.letterSpacing: 0.8
+                                }
+
+                                Item {
+                                    width: 1
+                                    height: Commons.Style.space(2)
+                                }
+
+                                PlainText {
+                                    visible: root.audio || root.ripping
+                                    text: {
+                                        if (root.ripping)
+                                            return root.ripInfo.trackTotal > 0 && root.ripInfo.track > 0
+                                                ? strings.t("state.rippingTrack")
+                                                    .arg(Commons.I18n.formatNumber(root.ripInfo.track))
+                                                    .arg(Commons.I18n.formatNumber(root.ripInfo.trackTotal))
+                                                : strings.t("state.rippingPreparing");
+                                        if (!root.integratedAudioPlayer)
+                                            return strings.t("state.externalReady").arg(root.audioPlayerLabel.toUpperCase());
+                                        if (root.deckState.loading)
+                                            return strings.t("state.readingAudio");
+                                        if (root.playing)
+                                            return strings.t("state.nowPlaying");
+                                        if (root.deckState.loaded)
+                                            return strings.t("state.paused");
+                                        return strings.t("state.ready");
+                                    }
+                                    color: Commons.Color.accent
+                                    font.family: Commons.Style.font.family
+                                    font.pixelSize: Commons.Style.font.caption
+                                    font.letterSpacing: 1.1
+                                }
+
+                                PlainText {
+                                    visible: root.audio && !root.ripping && root.currentTrack !== null
+                                    width: parent.width
+                                    text: root.currentTrack ? root.currentTrack.title : ""
+                                    elide: Text.ElideRight
+                                    color: root.fg
+                                    font.family: Commons.Style.font.family
+                                    font.pixelSize: Commons.Style.font.heading
                                 }
                             }
+                        }
 
-                            PlainText {
-                                width: parent.width
-                                text: root.heroTitle
-                                wrapMode: Text.Wrap
-                                maximumLineCount: 2
-                                elide: Text.ElideRight
-                                color: root.fg
-                                font.family: Commons.Style.font.family
-                                font.pixelSize: Commons.Style.font.display
-                                font.bold: true
+                        // --- Notice when ripping is active ---
+                        Rectangle {
+                            visible: root.ripping
+                            width: parent.width
+                            height: ripNoticeRow.implicitHeight + Commons.Style.space(16)
+                            radius: Commons.Style.space(8)
+                            color: Commons.Util.alpha(Commons.Color.accent, 0.10)
+
+                            Item {
+                                id: ripNoticeRow
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.margins: Commons.Style.space(10)
+                                implicitHeight: Math.max(ripNoticeText.implicitHeight, viewRipBtn.implicitHeight)
+
+                                PlainText {
+                                    id: ripNoticeText
+                                    anchors.left: parent.left
+                                    anchors.right: viewRipBtn.left
+                                    anchors.rightMargin: Commons.Style.space(8)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: strings.t("rip.activeNotice")
+                                    wrapMode: Text.Wrap
+                                    color: root.fg
+                                    font.family: Commons.Style.font.family
+                                    font.pixelSize: Commons.Style.font.bodySmall
+                                }
+
+                                DeckButton {
+                                    id: viewRipBtn
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    compact: true
+                                    implicitHeight: Commons.Style.space(28)
+                                    text: strings.t("rip.viewTab")
+                                    onClicked: root.activeTab = 1
+                                }
                             }
+                        }
 
-                            PlainText {
-                                width: parent.width
-                                visible: text !== ""
-                                text: root.deckState.artist || ""
-                                elide: Text.ElideRight
-                                color: root.muted
-                                font.family: Commons.Style.font.family
-                                font.pixelSize: Commons.Style.font.body
-                            }
+                        // --- Audio seek slider (integrated mpv & not ripping) ---
+                        Column {
+                            visible: root.audio && root.integratedAudioPlayer && !root.ripping
+                            width: parent.width
+                            spacing: Commons.Style.space(2)
 
-                            PlainText {
+                            DeckSlider {
                                 width: parent.width
-                                visible: root.hasDisc
-                                text: root.audio
-                                    ? strings.tn("hero.tracksSummary", root.tracks.length)
-                                        .arg(Commons.I18n.formatNumber(root.tracks.length))
-                                        .arg(Model.timeLabel(root.deckState.total))
-                                    : strings.t("hero.dataHint")
-                                wrapMode: Text.Wrap
-                                color: root.muted
-                                font.family: Commons.Style.font.family
-                                font.pixelSize: Commons.Style.font.bodySmall
-                            }
-
-                            PlainText {
-                                width: parent.width
-                                visible: root.metadataLoading
-                                text: strings.t("hero.lookup")
-                                color: Commons.Color.accent
-                                font.family: Commons.Style.font.family
-                                font.pixelSize: Commons.Style.font.caption
+                                enabled: !!root.deckState.loaded
+                                value: root.currentTrack && root.currentTrack.duration
+                                    ? Number(root.deckState.position || 0) / root.currentTrack.duration
+                                    : 0
+                                onMoved: function(fraction) {
+                                    root.command("seek", fraction);
+                                }
                             }
 
                             Item {
-                                width: 1
-                                height: Commons.Style.space(2)
-                            }
-
-                            PlainText {
-                                visible: root.audio || root.ripping
-                                text: {
-                                    if (root.ripping)
-                                        return root.ripInfo.trackTotal > 0 && root.ripInfo.track > 0
-                                            ? strings.t("state.rippingTrack")
-                                                .arg(Commons.I18n.formatNumber(root.ripInfo.track))
-                                                .arg(Commons.I18n.formatNumber(root.ripInfo.trackTotal))
-                                            : strings.t("state.rippingPreparing");
-                                    if (root.deckState.loading)
-                                        return strings.t("state.readingAudio");
-                                    if (root.playing)
-                                        return strings.t("state.nowPlaying");
-                                    if (root.deckState.loaded)
-                                        return strings.t("state.paused");
-                                    return strings.t("state.ready");
-                                }
-                                color: Commons.Color.accent
-                                font.family: Commons.Style.font.family
-                                font.pixelSize: Commons.Style.font.caption
-                                font.letterSpacing: 1.1
-                            }
-
-                            PlainText {
-                                visible: root.audio && !root.ripping && root.currentTrack !== null
                                 width: parent.width
-                                text: root.currentTrack ? root.currentTrack.title : ""
-                                elide: Text.ElideRight
-                                color: root.fg
-                                font.family: Commons.Style.font.family
-                                font.pixelSize: Commons.Style.font.heading
+                                height: Commons.Style.space(18)
+
+                                PlainText {
+                                    id: elapsedLabel
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: Model.timeLabel(root.deckState.position)
+                                    color: root.muted
+                                    font.family: Commons.Style.font.family
+                                    font.pixelSize: Commons.Style.font.caption
+                                }
+
+                                PlainText {
+                                    visible: root.audioQualityText !== ""
+                                    anchors.centerIn: parent
+                                    width: Math.min(implicitWidth, parent.width - elapsedLabel.implicitWidth - durationLabel.implicitWidth - Commons.Style.space(16))
+                                    horizontalAlignment: Text.AlignHCenter
+                                    elide: Text.ElideRight
+                                    text: root.audioQualityText
+                                    color: Commons.Color.accent
+                                    font.family: Commons.Style.font.family
+                                    font.pixelSize: Commons.Style.font.caption
+                                }
+
+                                PlainText {
+                                    id: durationLabel
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: Model.timeLabel(root.currentTrack ? root.currentTrack.duration : 0)
+                                    color: root.muted
+                                    font.family: Commons.Style.font.family
+                                    font.pixelSize: Commons.Style.font.caption
+                                }
                             }
                         }
-                    }
 
-                    // --- Rip progress meter (replaces seek bar while ripping) ---
-                    Column {
-                        visible: root.ripping
-                        width: parent.width
-                        spacing: Commons.Style.space(6)
-
-                        Rectangle {
+                        // --- Transport & Action row ---
+                        Item {
                             width: parent.width
-                            height: Commons.Style.space(5)
-                            radius: height / 2
-                            color: Commons.Util.alpha(Commons.Color.foreground, 0.14)
+                            height: Commons.Style.space((root.audio && root.integratedAudioPlayer) ? 50 : 38)
 
+                            // Volume percentage pill (integrated mpv only; scroll or ↑/↓ adjusts)
                             Rectangle {
+                                visible: root.audio && root.integratedAudioPlayer
                                 anchors.left: parent.left
-                                anchors.top: parent.top
-                                anchors.bottom: parent.bottom
-                                width: root.ripInfo.progress !== null && root.ripInfo.progress !== undefined
-                                    ? parent.width * Math.min(1, Math.max(0.02, Number(root.ripInfo.progress) / 100))
-                                    : parent.width * 0.25
-                                radius: height / 2
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: volRow.implicitWidth + Commons.Style.space(16)
+                                height: Commons.Style.space(30)
+                                radius: Commons.Style.space(8)
+                                color: Commons.Util.alpha(Commons.Color.foreground, 0.05)
+                                opacity: root.ripping ? 0.35 : 1
 
-                                gradient: Gradient {
-                                    orientation: Gradient.Horizontal
+                                Row {
+                                    id: volRow
+                                    anchors.centerIn: parent
+                                    spacing: Commons.Style.space(5)
 
-                                    GradientStop { position: 0; color: Commons.Color.accent }
-                                    GradientStop { position: 1; color: "#b8a4de" }
+                                    PlainText {
+                                        text: root.volumePercent === 0 ? "󰝟" : root.volumePercent < 50 ? "󰖀" : "󰕾"
+                                        color: root.muted
+                                        font.family: Commons.Style.font.family
+                                        font.pixelSize: Commons.Style.font.bodySmall
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+
+                                    PlainText {
+                                        text: strings.t("controls.volume").arg(root.volumePercent)
+                                        color: root.fg
+                                        font.family: Commons.Style.font.family
+                                        font.pixelSize: Commons.Style.font.bodySmall
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
                                 }
 
-                                Behavior on width {
-                                    NumberAnimation {
-                                        duration: Commons.Style.duration(220)
-                                        easing.type: Easing.OutCubic
+                                MouseArea {
+                                    anchors.fill: parent
+                                    enabled: !root.ripping
+                                    onWheel: function(wheel) {
+                                        root.adjustVolume(wheel.angleDelta.y > 0 ? 5 : -5);
                                     }
                                 }
                             }
+
+                            // Integrated mpv transport (center)
+                            Row {
+                                visible: root.audio && root.integratedAudioPlayer
+                                anchors.centerIn: parent
+                                spacing: Commons.Style.space(8)
+
+                                DeckButton {
+                                    text: "󰒮"
+                                    tooltip: strings.t("controls.previous")
+                                    enabled: !!root.deckState.loaded && !root.ripping
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    onClicked: root.command("previous")
+                                }
+
+                                DeckButton {
+                                    text: root.deckState.loading ? "…" : root.playing ? "Ⅱ" : "▶"
+                                    tooltip: strings.t("controls.playPause")
+                                    primary: true
+                                    enabled: root.canPlay
+                                    onClicked: root.command("play")
+                                }
+
+                                DeckButton {
+                                    text: "󰒭"
+                                    tooltip: strings.t("controls.next")
+                                    enabled: !!root.deckState.loaded && !root.ripping
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    onClicked: root.command("next")
+                                }
+                            }
+
+                            // External audio player launch button
+                            Row {
+                                visible: root.audio && !root.integratedAudioPlayer
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: Commons.Style.space(8)
+
+                                DeckButton {
+                                    compact: true
+                                    primary: true
+                                    enabled: root.canPlay
+                                    text: "▶ " + strings.t("playback.playIn").arg(root.audioPlayerLabel)
+                                    onClicked: {
+                                        root.command("play");
+                                        root.close();
+                                    }
+                                }
+                            }
+
+                            // Video disc primary actions (Open with VLC / player + Open files)
+                            Row {
+                                visible: root.video
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: Commons.Style.space(8)
+
+                                DeckButton {
+                                    compact: true
+                                    primary: true
+                                    enabled: root.hasAnyVideoPlayer && !root.ripping
+                                    text: "▶ " + strings.t("video.openWith").arg(root.preferredVideoPlayerLabel)
+                                    onClicked: {
+                                        root.command("open-video", root.preferredVideoPlayerObj.id);
+                                        root.close();
+                                    }
+                                }
+
+                                DeckButton {
+                                    compact: true
+                                    enabled: !root.ripping
+                                    text: strings.t("controls.openFiles")
+                                    onClicked: {
+                                        root.command("open-files");
+                                        root.close();
+                                    }
+                                }
+                            }
+
+                            // Data disc / empty drive left actions
+                            Row {
+                                visible: !root.audio && !root.video
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: Commons.Style.space(8)
+
+                                DeckButton {
+                                    visible: root.hasDisc
+                                    compact: true
+                                    text: strings.t("controls.openFiles")
+                                    onClicked: {
+                                        root.command("open-files");
+                                        root.close();
+                                    }
+                                }
+                            }
+
+                            // Right action: Eject / Close tray
+                            Row {
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: Commons.Style.space(6)
+
+                                DeckButton {
+                                    visible: root.hasDrive && (!root.slotLoading || root.hasDisc)
+                                    compact: true
+                                    enabled: !root.ripping && (root.canCloseTray || root.hasDisc || !root.slotLoading)
+                                    text: root.canCloseTray
+                                        ? strings.t("controls.closeTray")
+                                        : "󰇪 " + strings.t("controls.eject")
+                                    tooltip: root.canCloseTray
+                                        ? strings.t("controls.closeTray")
+                                        : strings.t("controls.eject")
+                                    onClicked: root.command(root.canCloseTray ? "close-tray" : "eject")
+                                }
+                            }
                         }
 
-                        Item {
+                        // --- Video disc player chooser chips (VLC, mpv, Celluloid, Haruna, ...) ---
+                        Column {
+                            visible: root.video
                             width: parent.width
-                            height: Commons.Style.space(16)
+                            spacing: Commons.Style.space(6)
 
                             PlainText {
-                                width: parent.width - Commons.Style.space(48)
-                                elide: Text.ElideRight
-                                text: root.ripDetailText
+                                text: strings.t("video.choosePlayer")
                                 color: root.muted
                                 font.family: Commons.Style.font.family
                                 font.pixelSize: Commons.Style.font.caption
+                                font.letterSpacing: 1.4
+                            }
+
+                            Flow {
+                                width: parent.width
+                                spacing: Commons.Style.space(6)
+
+                                Repeater {
+                                    model: root.videoPlayers
+
+                                    delegate: SettingChip {
+                                        required property var modelData
+                                        label: modelData.label
+                                        selected: modelData.id === root.preferredVideoPlayerObj.id && !!modelData.installed
+                                        available: !!modelData.installed
+                                        onClicked: {
+                                            if (modelData.installed) {
+                                                root.command("open-video", modelData.id);
+                                                root.close();
+                                            } else {
+                                                root.installHintPkg = modelData.binary || modelData.id;
+                                            }
+                                        }
+                                    }
+                                }
                             }
 
                             PlainText {
-                                anchors.right: parent.right
-                                text: root.ripInfo.progress !== null && root.ripInfo.progress !== undefined
-                                    ? root.ripInfo.progress + "%"
-                                    : "…"
-                                color: Commons.Color.accent
+                                visible: !root.hasAnyVideoPlayer
+                                width: parent.width
+                                text: strings.t("video.noPlayers")
+                                wrapMode: Text.Wrap
+                                color: Commons.Color.urgent
                                 font.family: Commons.Style.font.family
-                                font.pixelSize: Commons.Style.font.caption
-                                font.bold: true
+                                font.pixelSize: Commons.Style.font.bodySmall
                             }
                         }
-                    }
 
-                    // --- Audio seek slider (when audio CD & not ripping) ---
-                    Column {
-                        visible: root.audio && !root.ripping
-                        width: parent.width
-                        spacing: Commons.Style.space(2)
-
-                        DeckSlider {
+                        // --- Alerts & CopyCards (Playback tab) ---
+                        Column {
+                            visible: root.fixCommand !== "" || root.missingPlayCommand !== "" || root.installHintPkg !== ""
                             width: parent.width
-                            enabled: !!root.deckState.loaded
-                            value: root.currentTrack && root.currentTrack.duration
-                                ? Number(root.deckState.position || 0) / root.currentTrack.duration
-                                : 0
-                            onMoved: function(fraction) {
-                                root.command("seek", fraction);
+                            spacing: Commons.Style.space(8)
+
+                            CopyCard {
+                                visible: root.fixCommand !== ""
+                                width: parent.width
+                                label: root.fixLabel
+                                cmd: root.fixCommand
+                                tag: "fix"
+                            }
+
+                            CopyCard {
+                                visible: root.missingPlayCommand !== ""
+                                width: parent.width
+                                label: strings.t("alerts.missingTools")
+                                cmd: root.missingPlayCommand
+                                tag: "missing-play"
+                            }
+
+                            CopyCard {
+                                visible: root.installHintPkg !== ""
+                                width: parent.width
+                                label: strings.t("settings.installHint").arg(root.installHintPkg)
+                                cmd: "omarchy pkg add " + root.installHintPkg
+                                tag: "install-hint"
                             }
                         }
 
+                        PlainText {
+                            width: parent.width
+                            visible: text !== "" && root.fixCommand === ""
+                            text: root.effectiveError
+                            wrapMode: Text.Wrap
+                            color: Commons.Color.urgent
+                            font.family: Commons.Style.font.family
+                            font.pixelSize: Commons.Style.font.bodySmall
+                        }
+
+                        // --- Optional Playback Log toggle bar (for non-audio states) ---
                         Item {
+                            visible: !root.audio
                             width: parent.width
                             height: Commons.Style.space(18)
 
                             PlainText {
-                                id: elapsedLabel
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: Model.timeLabel(root.deckState.position)
-                                color: root.muted
-                                font.family: Commons.Style.font.family
-                                font.pixelSize: Commons.Style.font.caption
-                            }
-
-                            PlainText {
-                                visible: root.audioQualityText !== ""
-                                anchors.centerIn: parent
-                                width: Math.min(implicitWidth, parent.width - elapsedLabel.implicitWidth - durationLabel.implicitWidth - Commons.Style.space(16))
-                                horizontalAlignment: Text.AlignHCenter
-                                elide: Text.ElideRight
-                                text: root.audioQualityText
-                                color: Commons.Color.accent
-                                font.family: Commons.Style.font.family
-                                font.pixelSize: Commons.Style.font.caption
-                            }
-
-                            PlainText {
-                                id: durationLabel
                                 anchors.right: parent.right
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: Model.timeLabel(root.currentTrack ? root.currentTrack.duration : 0)
+                                text: strings.t("rip.log") + (root.playbackLogExpanded ? " ▾" : " ▸")
+                                color: root.playbackLogExpanded ? Commons.Color.accent : root.muted
+                                font.family: Commons.Style.font.family
+                                font.pixelSize: Commons.Style.font.caption
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    anchors.margins: -Commons.Style.space(4)
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.playbackLogExpanded = !root.playbackLogExpanded
+                                }
+                            }
+                        }
+
+                        // --- Collapsible Playback Log (toggleable with L or click) ---
+                        Column {
+                            visible: root.playbackLogExpanded
+                            width: parent.width
+                            spacing: Commons.Style.space(6)
+
+                            PanelSeparator {
+                                foreground: root.fg
+                            }
+
+                            PlainText {
+                                text: strings.t("playback.logTitle")
                                 color: root.muted
                                 font.family: Commons.Style.font.family
                                 font.pixelSize: Commons.Style.font.caption
+                                font.letterSpacing: 1.4
+                            }
+
+                            Rectangle {
+                                width: parent.width
+                                height: Math.min(Commons.Style.space(145), Math.max(Commons.Style.space(52), playbackLogContent.implicitHeight + Commons.Style.space(16)))
+                                radius: Commons.Style.space(7)
+                                color: Commons.Util.alpha(Commons.Color.foreground, 0.05)
+
+                                Flickable {
+                                    anchors.fill: parent
+                                    anchors.margins: Commons.Style.space(8)
+                                    contentWidth: width
+                                    contentHeight: playbackLogContent.implicitHeight
+                                    clip: true
+
+                                    PlainText {
+                                        id: playbackLogContent
+                                        width: parent.width
+                                        text: root.playbackLog.join("\n")
+                                        color: root.muted
+                                        font.family: Commons.Style.font.family
+                                        font.pixelSize: Commons.Style.font.caption
+                                        wrapMode: Text.WrapAnywhere
+                                    }
+                                }
+                            }
+                        }
+
+                        // --- Track list (audio CD) ---
+                        PanelSeparator {
+                            visible: root.audio
+                            foreground: root.fg
+                        }
+
+                        Item {
+                            visible: root.audio
+                            width: parent.width
+                            height: Commons.Style.space(16)
+
+                            PlainText {
+                                text: strings.t("tracks.heading")
+                                color: root.muted
+                                font.family: Commons.Style.font.family
+                                font.pixelSize: Commons.Style.font.caption
+                                font.letterSpacing: 1.4
+                            }
+
+                            PlainText {
+                                anchors.right: parent.right
+                                text: strings.t("rip.log") + (root.playbackLogExpanded ? " ▾" : " ▸")
+                                color: root.playbackLogExpanded ? Commons.Color.accent : root.muted
+                                font.family: Commons.Style.font.family
+                                font.pixelSize: Commons.Style.font.caption
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    anchors.margins: -Commons.Style.space(4)
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.playbackLogExpanded = !root.playbackLogExpanded
+                                }
+                            }
+                        }
+
+                        ListView {
+                            id: trackList
+
+                            visible: root.audio
+                            width: parent.width
+                            height: Math.min(Commons.Style.space(180), count * Commons.Style.space(36))
+                            model: root.tracks
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            currentIndex: root.trackIndex
+                            onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
+
+                            delegate: Rectangle {
+                                id: row
+
+                                required property var modelData
+                                required property int index
+                                readonly property bool playingRow: !root.ripping && root.integratedAudioPlayer && index === root.trackIndex && !!root.deckState.loaded
+                                readonly property bool rippingActiveRow: root.ripping && root.ripInfo.track === row.modelData.number
+                                readonly property bool rippingDoneRow: root.ripping && root.ripInfo.track > row.modelData.number && row.modelData.audio
+                                readonly property bool highlighted: playingRow || rippingActiveRow
+
+                                width: trackList.width
+                                height: Commons.Style.space(36)
+                                radius: Commons.Style.space(7)
+                                color: highlighted
+                                    ? Commons.Util.alpha(Commons.Color.accent, 0.17)
+                                    : trackMouse.containsMouse && !root.ripping
+                                        ? Commons.Util.alpha(root.fg, 0.07)
+                                        : "transparent"
+
+                                PlainText {
+                                    x: Commons.Style.space(12)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: row.rippingActiveRow
+                                        ? "⟳"
+                                        : row.rippingDoneRow
+                                            ? "✓"
+                                            : row.playingRow && root.playing
+                                                ? "♫"
+                                                : String(row.modelData.number).padStart(2, "0")
+                                    color: row.highlighted || row.rippingDoneRow ? Commons.Color.accent : root.muted
+                                    font.family: Commons.Style.font.family
+                                    font.pixelSize: Commons.Style.font.body
+                                }
+
+                                PlainText {
+                                    x: Commons.Style.space(48)
+                                    width: parent.width - Commons.Style.space(116)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: row.modelData.title + (row.modelData.audio ? "" : strings.t("tracks.dataSuffix"))
+                                    elide: Text.ElideRight
+                                    color: row.highlighted ? Commons.Color.accent : root.fg
+                                    font.family: Commons.Style.font.family
+                                    font.pixelSize: Commons.Style.font.body
+                                }
+
+                                PlainText {
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: Commons.Style.space(12)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: row.rippingActiveRow
+                                        ? root.ripInfo.trackProgress + "%"
+                                        : Model.timeLabel(row.modelData.duration)
+                                    color: row.highlighted ? Commons.Color.accent : root.muted
+                                    font.family: Commons.Style.font.family
+                                    font.pixelSize: Commons.Style.font.bodySmall
+                                }
+
+                                MouseArea {
+                                    id: trackMouse
+
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    enabled: row.modelData.audio && root.canPlay
+                                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                    onClicked: {
+                                        root.command("track", row.index);
+                                        if (!root.integratedAudioPlayer)
+                                            root.close();
+                                    }
+                                }
                             }
                         }
                     }
 
-                    // --- Transport & Action row ---
-                    Item {
+                    // ============================================================
+                    // TAB 1: RIP / RIPAR (Always-visible Rip Log!)
+                    // ============================================================
+                    Column {
+                        visible: root.activeTab === 1
                         width: parent.width
-                        height: Commons.Style.space(root.audio ? 50 : 38)
+                        spacing: Commons.Style.space(12)
 
-                        // Volume percentage readout (no slider; scroll or ↑/↓ adjusts)
+                        // --- Compact Rip Summary Card ---
                         Rectangle {
-                            visible: root.audio
-                            anchors.left: parent.left
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: volRow.implicitWidth + Commons.Style.space(16)
-                            height: Commons.Style.space(30)
-                            radius: Commons.Style.space(8)
-                            color: Commons.Util.alpha(Commons.Color.foreground, 0.05)
-                            opacity: root.ripping ? 0.35 : 1
+                            width: parent.width
+                            height: ripSummaryCol.implicitHeight + Commons.Style.space(20)
+                            radius: Commons.Style.space(9)
+                            color: Commons.Util.alpha(Commons.Color.foreground, 0.045)
 
-                            Row {
-                                id: volRow
-                                anchors.centerIn: parent
-                                spacing: Commons.Style.space(5)
+                            Column {
+                                id: ripSummaryCol
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.margins: Commons.Style.space(12)
+                                spacing: Commons.Style.space(4)
 
                                 PlainText {
-                                    text: root.volumePercent === 0 ? "󰝟" : root.volumePercent < 50 ? "󰖀" : "󰕾"
+                                    width: parent.width
+                                    text: root.audio ? root.heroTitle : strings.t("rip.insertAudio")
+                                    elide: Text.ElideRight
+                                    color: root.fg
+                                    font.family: Commons.Style.font.family
+                                    font.pixelSize: Commons.Style.font.heading
+                                    font.bold: true
+                                }
+
+                                PlainText {
+                                    width: parent.width
+                                    visible: root.audio && (root.deckState.artist || root.tracks.length > 0)
+                                    text: (root.deckState.artist ? root.deckState.artist + " · " : "")
+                                        + strings.tn("hero.tracksSummary", root.tracks.length)
+                                            .arg(Commons.I18n.formatNumber(root.tracks.length))
+                                            .arg(Model.timeLabel(root.deckState.total))
+                                    elide: Text.ElideRight
                                     color: root.muted
                                     font.family: Commons.Style.font.family
                                     font.pixelSize: Commons.Style.font.bodySmall
-                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+
+                                Row {
+                                    width: parent.width
+                                    spacing: Commons.Style.space(12)
+
+                                    PlainText {
+                                        text: strings.t("rip.toolLabel").arg(root.ripToolLabel)
+                                        color: Commons.Color.accent
+                                        font.family: Commons.Style.font.family
+                                        font.pixelSize: Commons.Style.font.caption
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: root.activeTab = 2
+                                        }
+                                    }
+
+                                    PlainText {
+                                        width: Math.max(Commons.Style.space(80), parent.width - Commons.Style.space(140))
+                                        elide: Text.ElideMiddle
+                                        text: strings.t("rip.destLabel").arg(root.effectiveRipDirDisplay)
+                                        color: root.muted
+                                        font.family: Commons.Style.font.family
+                                        font.pixelSize: Commons.Style.font.caption
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: root.activeTab = 2
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // --- Live Rip Progress Bar ---
+                        Column {
+                            visible: root.ripping
+                            width: parent.width
+                            spacing: Commons.Style.space(6)
+
+                            Rectangle {
+                                width: parent.width
+                                height: Commons.Style.space(6)
+                                radius: height / 2
+                                color: Commons.Util.alpha(Commons.Color.foreground, 0.14)
+
+                                Rectangle {
+                                    anchors.left: parent.left
+                                    anchors.top: parent.top
+                                    anchors.bottom: parent.bottom
+                                    width: root.ripInfo.progress !== null && root.ripInfo.progress !== undefined
+                                        ? parent.width * Math.min(1, Math.max(0.02, Number(root.ripInfo.progress) / 100))
+                                        : parent.width * 0.25
+                                    radius: height / 2
+
+                                    gradient: Gradient {
+                                        orientation: Gradient.Horizontal
+
+                                        GradientStop { position: 0; color: Commons.Color.accent }
+                                        GradientStop { position: 1; color: "#b8a4de" }
+                                    }
+
+                                    Behavior on width {
+                                        NumberAnimation {
+                                            duration: Commons.Style.duration(220)
+                                            easing.type: Easing.OutCubic
+                                        }
+                                    }
+                                }
+                            }
+
+                            Item {
+                                width: parent.width
+                                height: Commons.Style.space(16)
+
+                                PlainText {
+                                    width: parent.width - Commons.Style.space(48)
+                                    elide: Text.ElideRight
+                                    text: root.ripDetailText
+                                    color: root.muted
+                                    font.family: Commons.Style.font.family
+                                    font.pixelSize: Commons.Style.font.caption
                                 }
 
                                 PlainText {
-                                    text: strings.t("controls.volume").arg(root.volumePercent)
-                                    color: root.fg
+                                    anchors.right: parent.right
+                                    text: root.ripInfo.progress !== null && root.ripInfo.progress !== undefined
+                                        ? root.ripInfo.progress + "%"
+                                        : "…"
+                                    color: Commons.Color.accent
                                     font.family: Commons.Style.font.family
-                                    font.pixelSize: Commons.Style.font.bodySmall
-                                    anchors.verticalCenter: parent.verticalCenter
-                                }
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                enabled: !root.ripping
-                                onWheel: function(wheel) {
-                                    root.adjustVolume(wheel.angleDelta.y > 0 ? 5 : -5);
+                                    font.pixelSize: Commons.Style.font.caption
+                                    font.bold: true
                                 }
                             }
                         }
 
-                        // Playback transport (center, audio mode)
-                        Row {
-                            visible: root.audio
-                            anchors.centerIn: parent
-                            spacing: Commons.Style.space(8)
+                        // --- Rip Action Buttons ---
+                        Item {
+                            width: parent.width
+                            height: Commons.Style.space(38)
 
-                            DeckButton {
-                                text: "󰒮"
-                                tooltip: strings.t("controls.previous")
-                                enabled: !!root.deckState.loaded && !root.ripping
+                            Row {
+                                anchors.left: parent.left
                                 anchors.verticalCenter: parent.verticalCenter
-                                onClicked: root.command("previous")
-                            }
+                                spacing: Commons.Style.space(8)
 
-                            DeckButton {
-                                text: root.deckState.loading ? "…" : root.playing ? "Ⅱ" : "▶"
-                                tooltip: strings.t("controls.playPause")
-                                primary: true
-                                enabled: root.canPlay
-                                onClicked: root.command("play")
-                            }
-
-                            DeckButton {
-                                text: "󰒭"
-                                tooltip: strings.t("controls.next")
-                                enabled: !!root.deckState.loaded && !root.ripping
-                                anchors.verticalCenter: parent.verticalCenter
-                                onClicked: root.command("next")
-                            }
-                        }
-
-                        // Left action when non-audio (Open files / Open rips)
-                        Row {
-                            visible: !root.audio
-                            anchors.left: parent.left
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: Commons.Style.space(8)
-
-                            DeckButton {
-                                visible: root.hasDisc
-                                compact: true
-                                text: strings.t("controls.openFiles")
-                                onClicked: {
-                                    root.command("open-files");
-                                    root.close();
+                                DeckButton {
+                                    compact: true
+                                    primary: !root.ripping
+                                    danger: root.ripping && root.cancelArmed
+                                    enabled: root.ripping || root.canRip
+                                    text: root.ripping
+                                        ? (root.cancelArmed ? strings.t("rip.confirmCancel") : "󰓛 " + strings.t("rip.cancel"))
+                                        : "󰇚 " + strings.t("rip.button")
+                                    tooltip: root.ripping ? strings.t("rip.cancel") : strings.t("rip.button")
+                                    onClicked: root.triggerRipOrCancel()
                                 }
-                            }
 
-                            DeckButton {
-                                visible: !root.hasDisc && root.ripOutputShort !== ""
-                                compact: true
-                                text: "󰉋 " + strings.t("rip.openRips")
-                                onClicked: {
-                                    root.command("open-rips", root.configuredRipDir);
-                                    root.close();
+                                DeckButton {
+                                    compact: true
+                                    text: "󰉋 " + strings.t("rip.openRips")
+                                    onClicked: {
+                                        root.command("open-rips", root.configuredRipDir);
+                                        root.close();
+                                    }
                                 }
-                            }
-                        }
-
-                        // Right actions: compact Rip/Cancel + Eject (no Close tray on slot-loading drives)
-                        Row {
-                            anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: Commons.Style.space(6)
-
-                            DeckButton {
-                                visible: root.audio || root.ripping
-                                compact: true
-                                danger: root.ripping && root.cancelArmed
-                                enabled: root.ripping || root.canRip
-                                text: root.ripping
-                                    ? (root.cancelArmed ? strings.t("rip.confirmCancel") : "󰓛 " + strings.t("rip.cancel"))
-                                    : "󰇚 " + strings.t("rip.button")
-                                tooltip: root.ripping ? strings.t("rip.cancel") : strings.t("rip.button")
-                                onClicked: root.triggerRipOrCancel()
                             }
 
                             DeckButton {
                                 visible: root.hasDrive && (!root.slotLoading || root.hasDisc)
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
                                 compact: true
                                 enabled: !root.ripping && (root.canCloseTray || root.hasDisc || !root.slotLoading)
                                 text: root.canCloseTray
                                     ? strings.t("controls.closeTray")
                                     : "󰇪 " + strings.t("controls.eject")
-                                tooltip: root.canCloseTray
-                                    ? strings.t("controls.closeTray")
-                                    : strings.t("controls.eject")
                                 onClicked: root.command(root.canCloseTray ? "close-tray" : "eject")
                             }
                         }
-                    }
 
-                    // --- Rip outcome banner (done / cancelled) ---
-                    Rectangle {
-                        visible: root.showRipOutcome && (root.ripInfo.state === "done" || root.ripInfo.state === "cancelled")
-                        width: parent.width
-                        height: outcomeRow.implicitHeight + Commons.Style.space(16)
-                        radius: Commons.Style.space(8)
-                        color: Commons.Util.alpha(Commons.Color.accent, 0.10)
+                        // --- Rip Outcome Banner ---
+                        Rectangle {
+                            visible: root.showRipOutcome && (root.ripInfo.state === "done" || root.ripInfo.state === "cancelled")
+                            width: parent.width
+                            height: outcomeRow.implicitHeight + Commons.Style.space(16)
+                            radius: Commons.Style.space(8)
+                            color: Commons.Util.alpha(Commons.Color.accent, 0.10)
 
-                        Item {
-                            id: outcomeRow
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-                            anchors.margins: Commons.Style.space(10)
-                            implicitHeight: Math.max(outcomeText.implicitHeight, openRipBtn.implicitHeight)
-
-                            PlainText {
-                                id: outcomeText
+                            Item {
+                                id: outcomeRow
                                 anchors.left: parent.left
-                                anchors.right: openRipBtn.visible ? openRipBtn.left : parent.right
-                                anchors.rightMargin: Commons.Style.space(8)
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: root.ripInfo.state === "done"
-                                    ? strings.t("rip.saved").arg(root.ripOutputShort)
-                                    : strings.t("rip.cancelled")
-                                elide: Text.ElideMiddle
-                                color: root.fg
-                                font.family: Commons.Style.font.family
-                                font.pixelSize: Commons.Style.font.bodySmall
-                            }
-
-                            DeckButton {
-                                id: openRipBtn
-                                visible: root.ripInfo.state === "done"
                                 anchors.right: parent.right
                                 anchors.verticalCenter: parent.verticalCenter
-                                compact: true
-                                implicitHeight: Commons.Style.space(28)
-                                text: strings.t("rip.openFolder")
-                                onClicked: {
-                                    root.command("open-rips", root.ripInfo.outputDir);
-                                    root.close();
+                                anchors.margins: Commons.Style.space(10)
+                                implicitHeight: Math.max(outcomeText.implicitHeight, openRipBtn.implicitHeight)
+
+                                PlainText {
+                                    id: outcomeText
+                                    anchors.left: parent.left
+                                    anchors.right: openRipBtn.visible ? openRipBtn.left : parent.right
+                                    anchors.rightMargin: Commons.Style.space(8)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: root.ripInfo.state === "done"
+                                        ? strings.t("rip.saved").arg(root.ripOutputShort)
+                                        : strings.t("rip.cancelled")
+                                    elide: Text.ElideMiddle
+                                    color: root.fg
+                                    font.family: Commons.Style.font.family
+                                    font.pixelSize: Commons.Style.font.bodySmall
+                                }
+
+                                DeckButton {
+                                    id: openRipBtn
+                                    visible: root.ripInfo.state === "done"
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    compact: true
+                                    implicitHeight: Commons.Style.space(28)
+                                    text: strings.t("rip.openFolder")
+                                    onClicked: {
+                                        root.command("open-rips", root.ripInfo.outputDir);
+                                        root.close();
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    // --- Actionable copy-to-clipboard command card (never runs sudo/pacman) ---
-                    Column {
-                        visible: root.fixCommand !== "" || root.missingCommand !== ""
-                        width: parent.width
-                        spacing: Commons.Style.space(8)
-
-                        CopyCard {
-                            visible: root.fixCommand !== ""
+                        // --- Rip Alerts & CopyCards ---
+                        Column {
+                            visible: root.fixCommand !== "" || root.missingRipCommand !== ""
                             width: parent.width
-                            label: root.fixLabel
-                            cmd: root.fixCommand
-                            tag: "fix"
+                            spacing: Commons.Style.space(8)
+
+                            CopyCard {
+                                visible: root.fixCommand !== ""
+                                width: parent.width
+                                label: root.fixLabel
+                                cmd: root.fixCommand
+                                tag: "rip-fix"
+                            }
+
+                            CopyCard {
+                                visible: root.missingRipCommand !== ""
+                                width: parent.width
+                                label: strings.t("alerts.missingTools")
+                                cmd: root.missingRipCommand
+                                tag: "missing-rip"
+                            }
                         }
 
-                        CopyCard {
-                            visible: root.missingCommand !== ""
+                        PlainText {
                             width: parent.width
-                            label: strings.t("alerts.missingTools")
-                            cmd: root.missingCommand
-                            tag: "missing"
+                            visible: text !== "" && root.fixCommand === ""
+                            text: root.effectiveError
+                            wrapMode: Text.Wrap
+                            color: Commons.Color.urgent
+                            font.family: Commons.Style.font.family
+                            font.pixelSize: Commons.Style.font.bodySmall
                         }
-                    }
-
-                    // --- General error text ---
-                    PlainText {
-                        width: parent.width
-                        visible: text !== "" && root.fixCommand === ""
-                        text: root.effectiveError
-                        wrapMode: Text.Wrap
-                        color: Commons.Color.urgent
-                        font.family: Commons.Style.font.family
-                        font.pixelSize: Commons.Style.font.bodySmall
-                    }
-
-                    // --- Collapsible Diagnostics & Rip Log (always toggleable with L or click) ---
-                    Column {
-                        visible: root.logExpanded
-                        width: parent.width
-                        spacing: Commons.Style.space(6)
 
                         PanelSeparator {
                             foreground: root.fg
                         }
 
+                        // --- ALWAYS-VISIBLE RIP LOG ---
                         PlainText {
                             text: strings.t("rip.logTitle")
                             color: root.muted
@@ -1076,142 +1766,459 @@ Panel {
 
                         Rectangle {
                             width: parent.width
-                            height: Math.min(Commons.Style.space(150), Math.max(Commons.Style.space(52), logContent.implicitHeight + Commons.Style.space(16)))
-                            radius: Commons.Style.space(7)
+                            height: Commons.Style.space(184)
+                            radius: Commons.Style.space(8)
                             color: Commons.Util.alpha(Commons.Color.foreground, 0.05)
 
                             Flickable {
+                                id: ripLogFlick
                                 anchors.fill: parent
-                                anchors.margins: Commons.Style.space(8)
+                                anchors.margins: Commons.Style.space(9)
                                 contentWidth: width
-                                contentHeight: logContent.implicitHeight
+                                contentHeight: ripLogContent.implicitHeight
                                 clip: true
+                                boundsBehavior: Flickable.StopAtBounds
 
                                 PlainText {
-                                    id: logContent
+                                    id: ripLogContent
                                     width: parent.width
-                                    text: root.diagnosticLog.join("\n")
+                                    text: root.ripLog.join("\n")
                                     color: root.muted
                                     font.family: Commons.Style.font.family
                                     font.pixelSize: Commons.Style.font.caption
                                     wrapMode: Text.WrapAnywhere
+                                    onImplicitHeightChanged: {
+                                        if (implicitHeight > ripLogFlick.height)
+                                            ripLogFlick.contentY = implicitHeight - ripLogFlick.height;
+                                    }
                                 }
                             }
                         }
                     }
 
-                    // --- Track list ---
-                    PanelSeparator {
-                        visible: root.audio
-                        foreground: root.fg
-                    }
-
-                    Item {
-                        visible: root.audio
+                    // ============================================================
+                    // TAB 2: SETTINGS / CONFIGURAÇÕES
+                    // ============================================================
+                    Column {
+                        visible: root.activeTab === 2
                         width: parent.width
-                        height: Commons.Style.space(16)
+                        spacing: Commons.Style.space(12)
 
-                        PlainText {
-                            text: strings.t("tracks.heading")
-                            color: root.muted
-                            font.family: Commons.Style.font.family
-                            font.pixelSize: Commons.Style.font.caption
-                            font.letterSpacing: 1.4
-                        }
-
-                        PlainText {
-                            anchors.right: parent.right
-                            text: strings.t("rip.log") + (root.logExpanded ? " ▾" : " ▸")
-                            color: root.logExpanded ? Commons.Color.accent : root.muted
-                            font.family: Commons.Style.font.family
-                            font.pixelSize: Commons.Style.font.caption
-
-                            MouseArea {
-                                anchors.fill: parent
-                                anchors.margins: -Commons.Style.space(4)
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.logExpanded = !root.logExpanded
-                            }
-                        }
-                    }
-
-                    ListView {
-                        id: trackList
-
-                        visible: root.audio
-                        width: parent.width
-                        height: Math.min(Commons.Style.space(180), count * Commons.Style.space(36))
-                        model: root.tracks
-                        clip: true
-                        boundsBehavior: Flickable.StopAtBounds
-                        currentIndex: root.trackIndex
-                        onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
-
-                        delegate: Rectangle {
-                            id: row
-
-                            required property var modelData
-                            required property int index
-                            readonly property bool playingRow: !root.ripping && index === root.trackIndex && !!root.deckState.loaded
-                            readonly property bool rippingActiveRow: root.ripping && root.ripInfo.track === row.modelData.number
-                            readonly property bool rippingDoneRow: root.ripping && root.ripInfo.track > row.modelData.number && row.modelData.audio
-                            readonly property bool highlighted: playingRow || rippingActiveRow
-
-                            width: trackList.width
-                            height: Commons.Style.space(36)
-                            radius: Commons.Style.space(7)
-                            color: highlighted
-                                ? Commons.Util.alpha(Commons.Color.accent, 0.17)
-                                : trackMouse.containsMouse && !root.ripping
-                                    ? Commons.Util.alpha(root.fg, 0.07)
-                                    : "transparent"
+                        // --- 1. Optical Drive Selection (shown even with 1 drive!) ---
+                        Column {
+                            width: parent.width
+                            spacing: Commons.Style.space(6)
 
                             PlainText {
-                                x: Commons.Style.space(12)
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: row.rippingActiveRow
-                                    ? "⟳"
-                                    : row.rippingDoneRow
-                                        ? "✓"
-                                        : row.playingRow && root.playing
-                                            ? "♫"
-                                            : String(row.modelData.number).padStart(2, "0")
-                                color: row.highlighted || row.rippingDoneRow ? Commons.Color.accent : root.muted
+                                text: strings.t("settings.driveSection")
+                                color: root.muted
                                 font.family: Commons.Style.font.family
-                                font.pixelSize: Commons.Style.font.body
+                                font.pixelSize: Commons.Style.font.caption
+                                font.letterSpacing: 1.4
+                            }
+
+                            Rectangle {
+                                visible: root.drives.length === 0
+                                width: parent.width
+                                height: Commons.Style.space(36)
+                                radius: Commons.Style.space(8)
+                                color: Commons.Util.alpha(Commons.Color.foreground, 0.04)
+
+                                PlainText {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: Commons.Style.space(10)
+                                    text: strings.t("drive.none")
+                                    color: root.muted
+                                    font.family: Commons.Style.font.family
+                                    font.pixelSize: Commons.Style.font.bodySmall
+                                }
+                            }
+
+                            Repeater {
+                                model: root.drives
+
+                                delegate: Rectangle {
+                                    id: driveRow
+                                    required property var modelData
+                                    readonly property bool activeDrive: modelData.path === root.deckState.path
+
+                                    width: parent ? parent.width : Commons.Style.space(440)
+                                    height: Commons.Style.space(40)
+                                    radius: Commons.Style.space(8)
+                                    color: activeDrive
+                                        ? Commons.Util.alpha(Commons.Color.accent, 0.14)
+                                        : driveRowMouse.containsMouse
+                                            ? Commons.Util.alpha(Commons.Color.foreground, 0.09)
+                                            : Commons.Util.alpha(Commons.Color.foreground, 0.045)
+                                    border.width: activeDrive ? 1 : 0
+                                    border.color: activeDrive ? Commons.Util.alpha(Commons.Color.accent, 0.55) : "transparent"
+
+                                    PlainText {
+                                        id: driveDot
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: Commons.Style.space(10)
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: driveRow.activeDrive ? "●" : "○"
+                                        color: driveRow.activeDrive ? Commons.Color.accent : root.muted
+                                        font.family: Commons.Style.font.family
+                                        font.pixelSize: Commons.Style.font.bodySmall
+                                    }
+
+                                    PlainText {
+                                        anchors.left: driveDot.right
+                                        anchors.leftMargin: Commons.Style.space(8)
+                                        anchors.right: mediaPill.left
+                                        anchors.rightMargin: Commons.Style.space(8)
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: (driveRow.modelData.model || strings.t("drive.default"))
+                                            + " · " + driveRow.modelData.path
+                                            + (driveRow.modelData.transport ? " · " + String(driveRow.modelData.transport).toUpperCase() : "")
+                                        elide: Text.ElideRight
+                                        color: driveRow.activeDrive ? root.fg : root.muted
+                                        font.family: Commons.Style.font.family
+                                        font.pixelSize: Commons.Style.font.bodySmall
+                                        font.bold: driveRow.activeDrive
+                                    }
+
+                                    Rectangle {
+                                        id: mediaPill
+                                        anchors.right: parent.right
+                                        anchors.rightMargin: Commons.Style.space(8)
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: mediaLabel.implicitWidth + Commons.Style.space(12)
+                                        height: Commons.Style.space(20)
+                                        radius: height / 2
+                                        color: driveRow.modelData.hasMedia
+                                            ? Commons.Util.alpha(Commons.Color.accent, 0.16)
+                                            : Commons.Util.alpha(Commons.Color.foreground, 0.07)
+
+                                        PlainText {
+                                            id: mediaLabel
+                                            anchors.centerIn: parent
+                                            text: driveRow.modelData.hasMedia ? strings.t("drive.discPresent") : strings.t("drive.empty")
+                                            color: driveRow.modelData.hasMedia ? Commons.Color.accent : root.muted
+                                            font.family: Commons.Style.font.family
+                                            font.pixelSize: Commons.Style.font.caption
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: driveRowMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.updateConfig({ "selectedDrive": driveRow.modelData.path })
+                                    }
+                                }
+                            }
+                        }
+
+                        // --- 2. Audio CD Player ---
+                        Column {
+                            width: parent.width
+                            spacing: Commons.Style.space(6)
+
+                            PlainText {
+                                text: strings.t("settings.audioPlayerSection")
+                                color: root.muted
+                                font.family: Commons.Style.font.family
+                                font.pixelSize: Commons.Style.font.caption
+                                font.letterSpacing: 1.4
+                            }
+
+                            Flow {
+                                width: parent.width
+                                spacing: Commons.Style.space(6)
+
+                                Repeater {
+                                    model: root.audioPlayers
+
+                                    delegate: SettingChip {
+                                        required property var modelData
+                                        label: modelData.integrated
+                                            ? modelData.label + " (" + strings.t("settings.builtIn") + ")"
+                                            : modelData.label
+                                        selected: root.audioPlayerId === modelData.id
+                                        available: !!modelData.installed
+                                        onClicked: {
+                                            if (modelData.installed)
+                                                root.updateConfig({ "audioPlayer": modelData.id });
+                                            else
+                                                root.installHintPkg = modelData.binary || modelData.id;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // --- 3. Video Disc Player ---
+                        Column {
+                            width: parent.width
+                            spacing: Commons.Style.space(6)
+
+                            PlainText {
+                                text: strings.t("settings.videoPlayerSection")
+                                color: root.muted
+                                font.family: Commons.Style.font.family
+                                font.pixelSize: Commons.Style.font.caption
+                                font.letterSpacing: 1.4
+                            }
+
+                            Flow {
+                                width: parent.width
+                                spacing: Commons.Style.space(6)
+
+                                SettingChip {
+                                    label: strings.t("settings.auto")
+                                    selected: root.videoPlayerId === "auto"
+                                    available: true
+                                    onClicked: root.updateConfig({ "videoPlayer": "auto" })
+                                }
+
+                                Repeater {
+                                    model: root.videoPlayers
+
+                                    delegate: SettingChip {
+                                        required property var modelData
+                                        label: modelData.label
+                                        selected: root.videoPlayerId === modelData.id
+                                        available: !!modelData.installed
+                                        onClicked: {
+                                            if (modelData.installed)
+                                                root.updateConfig({ "videoPlayer": modelData.id });
+                                            else
+                                                root.installHintPkg = modelData.binary || modelData.id;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // --- 4. Rip Tool ---
+                        Column {
+                            width: parent.width
+                            spacing: Commons.Style.space(6)
+
+                            PlainText {
+                                text: strings.t("settings.ripToolSection")
+                                color: root.muted
+                                font.family: Commons.Style.font.family
+                                font.pixelSize: Commons.Style.font.caption
+                                font.letterSpacing: 1.4
+                            }
+
+                            Flow {
+                                width: parent.width
+                                spacing: Commons.Style.space(6)
+
+                                Repeater {
+                                    model: root.ripTools
+
+                                    delegate: SettingChip {
+                                        required property var modelData
+                                        label: modelData.id === "auto" ? strings.t("settings.auto") : modelData.label
+                                        selected: root.ripToolId === modelData.id
+                                        available: !!modelData.installed || modelData.id === "auto"
+                                        onClicked: {
+                                            if (modelData.installed || modelData.id === "auto")
+                                                root.updateConfig({ "ripTool": modelData.id });
+                                            else
+                                                root.installHintPkg = modelData.id === "cdparanoia" ? "cdparanoia flac" : modelData.id;
+                                        }
+                                    }
+                                }
                             }
 
                             PlainText {
-                                x: Commons.Style.space(48)
-                                width: parent.width - Commons.Style.space(116)
+                                width: parent.width
+                                text: {
+                                    if (root.ripToolId === "whipper")
+                                        return strings.t("settings.ripHintWhipper");
+                                    if (root.ripToolId === "abcde")
+                                        return strings.t("settings.ripHintAbcde");
+                                    if (root.ripToolId === "cdparanoia")
+                                        return strings.t("settings.ripHintFast");
+                                    return strings.t("settings.ripHintAuto");
+                                }
+                                wrapMode: Text.Wrap
+                                color: root.muted
+                                font.family: Commons.Style.font.family
+                                font.pixelSize: Commons.Style.font.caption
+                            }
+                        }
+
+                        // --- Optional install command card when clicking an uninstalled tool ---
+                        CopyCard {
+                            visible: root.installHintPkg !== ""
+                            width: parent.width
+                            label: strings.t("settings.installHint").arg(root.installHintPkg)
+                            cmd: "omarchy pkg add " + root.installHintPkg
+                            tag: "settings-install"
+                        }
+
+                        // --- 5. Rip Destination Folder ---
+                        Column {
+                            width: parent.width
+                            spacing: Commons.Style.space(6)
+
+                            PlainText {
+                                text: strings.t("settings.ripDirSection")
+                                color: root.muted
+                                font.family: Commons.Style.font.family
+                                font.pixelSize: Commons.Style.font.caption
+                                font.letterSpacing: 1.4
+                            }
+
+                            Row {
+                                width: parent.width
+                                spacing: Commons.Style.space(6)
+
+                                Rectangle {
+                                    width: parent.width - saveDirBtn.implicitWidth - Commons.Style.space(6)
+                                    height: Commons.Style.space(34)
+                                    radius: Commons.Style.space(8)
+                                    color: Commons.Util.alpha(Commons.Color.foreground, 0.06)
+                                    border.width: 1
+                                    border.color: ripDirInput.activeFocus
+                                        ? Commons.Color.accent
+                                        : Commons.Util.alpha(Commons.Color.foreground, 0.14)
+
+                                    TextInput {
+                                        id: ripDirInput
+                                        anchors.fill: parent
+                                        anchors.leftMargin: Commons.Style.space(10)
+                                        anchors.rightMargin: Commons.Style.space(10)
+                                        verticalAlignment: TextInput.AlignVCenter
+                                        clip: true
+                                        text: root.ripDirDraft
+                                        color: root.fg
+                                        selectionColor: Commons.Util.alpha(Commons.Color.accent, 0.35)
+                                        selectedTextColor: root.fg
+                                        font.family: Commons.Style.font.family
+                                        font.pixelSize: Commons.Style.font.bodySmall
+                                        onTextEdited: root.ripDirDraft = text
+                                        onAccepted: root.saveRipDir()
+                                        Keys.onEscapePressed: function(event) {
+                                            root.ripDirDraft = root.effectiveRipDirDisplay;
+                                            keys.forceActiveFocus();
+                                            event.accepted = true;
+                                        }
+                                    }
+
+                                    PlainText {
+                                        visible: ripDirInput.text === ""
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: Commons.Style.space(10)
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: strings.t("settings.ripDirPlaceholder")
+                                        color: root.muted
+                                        font.family: Commons.Style.font.family
+                                        font.pixelSize: Commons.Style.font.bodySmall
+                                    }
+                                }
+
+                                DeckButton {
+                                    id: saveDirBtn
+                                    compact: true
+                                    primary: root.ripDirDraft !== root.effectiveRipDirDisplay
+                                    implicitHeight: Commons.Style.space(34)
+                                    text: root.ripDirJustSaved ? "✓ " + strings.t("settings.saved") : strings.t("settings.save")
+                                    onClicked: root.saveRipDir()
+                                }
+                            }
+
+                            Flow {
+                                width: parent.width
+                                spacing: Commons.Style.space(6)
+
+                                SettingChip {
+                                    label: strings.t("settings.defaultDir") + " (~/Music/rips)"
+                                    selected: root.configuredRipDir === ""
+                                    available: true
+                                    onClicked: {
+                                        root.ripDirDraft = "~/Music/rips";
+                                        root.updateConfig({ "ripDir": "" });
+                                    }
+                                }
+
+                                SettingChip {
+                                    label: "~/Music"
+                                    selected: root.effectiveRipDirDisplay === "~/Music"
+                                    available: true
+                                    onClicked: {
+                                        root.ripDirDraft = "~/Music";
+                                        root.updateConfig({ "ripDir": "~/Music" });
+                                    }
+                                }
+
+                                SettingChip {
+                                    visible: root.hasFolderPicker
+                                    label: "󰉋 " + strings.t("settings.browse")
+                                    selected: false
+                                    available: true
+                                    onClicked: root.command("pick-rip-dir")
+                                }
+
+                                SettingChip {
+                                    label: "󰏌 " + strings.t("rip.openFolder")
+                                    selected: false
+                                    available: true
+                                    onClicked: {
+                                        root.command("open-rips", root.configuredRipDir);
+                                        root.close();
+                                    }
+                                }
+                            }
+                        }
+
+                        // --- 6. Metadata (MusicBrainz) ---
+                        Rectangle {
+                            width: parent.width
+                            height: Commons.Style.space(38)
+                            radius: Commons.Style.space(8)
+                            color: Commons.Util.alpha(Commons.Color.foreground, 0.045)
+
+                            PlainText {
+                                anchors.left: parent.left
+                                anchors.leftMargin: Commons.Style.space(10)
+                                anchors.right: mbTogglePill.left
+                                anchors.rightMargin: Commons.Style.space(8)
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: row.modelData.title + (row.modelData.audio ? "" : strings.t("tracks.dataSuffix"))
+                                text: strings.t("settings.musicbrainzLabel")
                                 elide: Text.ElideRight
-                                color: row.highlighted ? Commons.Color.accent : root.fg
-                                font.family: Commons.Style.font.family
-                                font.pixelSize: Commons.Style.font.body
-                            }
-
-                            PlainText {
-                                anchors.right: parent.right
-                                anchors.rightMargin: Commons.Style.space(12)
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: row.rippingActiveRow
-                                    ? root.ripInfo.trackProgress + "%"
-                                    : Model.timeLabel(row.modelData.duration)
-                                color: row.highlighted ? Commons.Color.accent : root.muted
+                                color: root.fg
                                 font.family: Commons.Style.font.family
                                 font.pixelSize: Commons.Style.font.bodySmall
                             }
 
-                            MouseArea {
-                                id: trackMouse
+                            Rectangle {
+                                id: mbTogglePill
+                                anchors.right: parent.right
+                                anchors.rightMargin: Commons.Style.space(8)
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: mbToggleLabel.implicitWidth + Commons.Style.space(16)
+                                height: Commons.Style.space(24)
+                                radius: height / 2
+                                color: root.musicbrainzActive
+                                    ? Commons.Color.accent
+                                    : Commons.Util.alpha(Commons.Color.foreground, 0.12)
 
+                                PlainText {
+                                    id: mbToggleLabel
+                                    anchors.centerIn: parent
+                                    text: root.musicbrainzActive ? strings.t("settings.on") : strings.t("settings.off")
+                                    color: root.musicbrainzActive ? Commons.Color.background : root.muted
+                                    font.family: Commons.Style.font.family
+                                    font.pixelSize: Commons.Style.font.caption
+                                    font.bold: root.musicbrainzActive
+                                }
+                            }
+
+                            MouseArea {
                                 anchors.fill: parent
-                                hoverEnabled: true
-                                enabled: row.modelData.audio && root.canPlay
-                                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                onClicked: root.command("track", row.index)
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.updateConfig({ "musicbrainz": !root.musicbrainzActive })
                             }
                         }
                     }
@@ -1222,7 +2229,17 @@ Panel {
                         height: Commons.Style.space(18)
 
                         PlainText {
-                            text: root.audio ? strings.t("footer.audio") : strings.t("footer.idle")
+                            text: {
+                                if (root.activeTab === 1)
+                                    return strings.t("footer.rip");
+                                if (root.activeTab === 2)
+                                    return strings.t("footer.settings");
+                                if (root.audio && root.integratedAudioPlayer)
+                                    return strings.t("footer.audio");
+                                if (root.video)
+                                    return strings.t("footer.video");
+                                return strings.t("footer.idle");
+                            }
                             color: root.muted
                             font.family: Commons.Style.font.family
                             font.pixelSize: Commons.Style.font.caption
@@ -1238,6 +2255,109 @@ Panel {
                     }
                 }
             }
+        }
+    }
+
+    component TabButton: Rectangle {
+        id: tabBtn
+
+        property string icon: ""
+        property string label: ""
+        property bool selected: false
+        property bool pulsing: false
+
+        signal clicked()
+
+        radius: Commons.Style.space(6)
+        color: selected
+            ? Commons.Util.alpha(Commons.Color.accent, 0.20)
+            : tabMouse.containsMouse
+                ? Commons.Util.alpha(Commons.Color.foreground, 0.08)
+                : "transparent"
+
+        Row {
+            anchors.centerIn: parent
+            spacing: Commons.Style.space(5)
+
+            PlainText {
+                text: tabBtn.icon
+                color: (tabBtn.selected || tabBtn.pulsing) ? Commons.Color.accent : root.muted
+                font.family: Commons.Style.font.family
+                font.pixelSize: Commons.Style.font.bodySmall
+                anchors.verticalCenter: parent.verticalCenter
+            }
+
+            PlainText {
+                text: tabBtn.label
+                color: tabBtn.selected ? root.fg : root.muted
+                font.family: Commons.Style.font.family
+                font.pixelSize: Commons.Style.font.bodySmall
+                font.bold: tabBtn.selected
+                anchors.verticalCenter: parent.verticalCenter
+            }
+        }
+
+        MouseArea {
+            id: tabMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: tabBtn.clicked()
+        }
+    }
+
+    component SettingChip: Rectangle {
+        id: chip
+
+        property string label: ""
+        property bool selected: false
+        property bool available: true
+
+        signal clicked()
+
+        implicitWidth: chipRow.implicitWidth + Commons.Style.space(18)
+        implicitHeight: Commons.Style.space(28)
+        radius: Commons.Style.space(7)
+        opacity: available ? 1.0 : 0.48
+        color: selected
+            ? Commons.Util.alpha(Commons.Color.accent, 0.22)
+            : chipMouse.containsMouse
+                ? Commons.Util.alpha(Commons.Color.foreground, 0.11)
+                : Commons.Util.alpha(Commons.Color.foreground, 0.055)
+        border.width: selected ? 1 : 0
+        border.color: selected ? Commons.Util.alpha(Commons.Color.accent, 0.65) : "transparent"
+
+        Row {
+            id: chipRow
+            anchors.centerIn: parent
+            spacing: Commons.Style.space(5)
+
+            PlainText {
+                visible: chip.selected
+                text: "✓"
+                color: Commons.Color.accent
+                font.family: Commons.Style.font.family
+                font.pixelSize: Commons.Style.font.caption
+                font.bold: true
+                anchors.verticalCenter: parent.verticalCenter
+            }
+
+            PlainText {
+                text: chip.label
+                color: chip.selected ? root.fg : root.muted
+                font.family: Commons.Style.font.family
+                font.pixelSize: Commons.Style.font.caption
+                font.bold: chip.selected
+                anchors.verticalCenter: parent.verticalCenter
+            }
+        }
+
+        MouseArea {
+            id: chipMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: chip.clicked()
         }
     }
 

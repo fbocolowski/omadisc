@@ -15,8 +15,8 @@ Rectangle {
     implicitWidth: compact
         ? Math.max(Commons.Style.space(64), label.implicitWidth + Commons.Style.space(20))
         : Commons.Style.space(primary ? 48 : 38)
-    implicitHeight: Commons.Style.space(primary ? 48 : 36)
-    radius: primary ? width / 2 : Commons.Style.space(8)
+    implicitHeight: Commons.Style.space((primary && !compact) ? 48 : 36)
+    radius: (primary && !compact) ? width / 2 : Commons.Style.space(8)
     color: danger
         ? (mouse.containsMouse ? Commons.Util.alpha(Commons.Color.urgent, 0.28) : Commons.Util.alpha(Commons.Color.urgent, 0.18))
         : primary
