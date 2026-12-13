@@ -112,7 +112,7 @@
   "footer.audio": "SPACE play · ← → tracks · ↑ ↓ vol · L log · R refresh",
   "footer.video": "R refresh · L log · 1-3 tabs",
   "footer.idle": "R refresh · L log · 1-3 tabs",
-  "footer.rip": "F rip/cancel · R refresh · 1-3 tabs",
+  "footer.rip": "F rip/cancel · L log · R refresh · 1-3 tabs",
   "footer.settings": "1-3 tabs · R refresh",
   "footer.esc": "ESC close"
 }

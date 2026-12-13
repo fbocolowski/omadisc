@@ -1000,6 +1000,7 @@ class DiscBackendTests(unittest.TestCase):
         self.assertEqual(backend.DEFAULT_RIP_ROOT, Path.home() / "Music")
         self.assertEqual([p["id"] for p in backend.AUDIO_PLAYERS], ["mpv", "vlc", "strawberry"])
         self.assertEqual([p["id"] for p in backend.VIDEO_PLAYERS], ["mpv", "vlc"])
+        self.assertEqual([t["id"] for t in backend.RIP_TOOLS], ["whipper", "abcde", "cdparanoia"])
         with tempfile.TemporaryDirectory(prefix="omadisc-layout-") as directory:
             base = Path(directory)
             with (
@@ -1009,6 +1010,7 @@ class DiscBackendTests(unittest.TestCase):
             ):
                 cfg = backend.load_config()
                 self.assertEqual(cfg["videoPlayer"], "mpv")
+                self.assertIn(cfg["ripTool"], ("whipper", "abcde", "cdparanoia"))
                 conf = backend.write_abcde_config(base / "Music")
                 text = conf.read_text(encoding="utf-8")
                 self.assertIn("OUTPUTFORMAT='${ARTISTFILE}/${ALBUMFILE}/${TRACKNUM} - ${TRACKFILE}'", text)

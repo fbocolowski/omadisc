@@ -38,6 +38,8 @@ Panel {
     property var queue: []
     property bool cancelArmed: false
     property bool playbackLogExpanded: false
+    property bool ripLogExpanded: true
+    property double lastLogToggleMs: 0
     property bool refreshing: false
     property string copiedTag: ""
     property string installHintPkg: ""
@@ -77,7 +79,7 @@ Panel {
     readonly property string selectedDriveSetting: String(deckConfig.selectedDrive || "")
     readonly property string audioPlayerId: String(deckConfig.audioPlayer || "mpv")
     readonly property string videoPlayerId: String(deckConfig.videoPlayer || "mpv")
-    readonly property string ripToolId: String(deckConfig.ripTool || "auto")
+    readonly property string ripToolId: String(deckConfig.ripTool || "whipper")
     readonly property bool musicbrainzActive: deckConfig.musicbrainz !== undefined ? !!deckConfig.musicbrainz : shellMusicbrainzDefault
     readonly property string configuredRipDir: {
         var fromBackend = String(deckConfig.ripDir || "").trim();
@@ -128,11 +130,7 @@ Panel {
         }
         return false;
     }
-    readonly property string ripToolLabel: {
-        if (ripToolId === "auto")
-            return strings.t("settings.auto");
-        return Model.playerLabel(ripTools, ripToolId, ripToolId);
-    }
+    readonly property string ripToolLabel: Model.playerLabel(ripTools, ripToolId, ripToolId)
 
     readonly property bool playing: !!deckState.playing
     readonly property int volumePercent: Math.round(Math.min(100, Math.max(0, Number(deckState.volume || 0))))
@@ -228,7 +226,7 @@ Panel {
         if (ripping)
             return barSummary;
         if (playing && currentTrack) {
-            var trackArt = String(currentTrack.artist || deckState.artist || "").trim();
+            const trackArt = String(currentTrack.artist || deckState.artist || "").trim();
             return currentTrack.title + (trackArt !== "" ? " — " + trackArt : "");
         }
         return heroTitle;
@@ -258,6 +256,17 @@ Panel {
         Quickshell.execDetached(["wl-copy", "--", text]);
         copiedTag = tag;
         copiedTimer.restart();
+    }
+
+    function toggleActiveLog() {
+        const now = Date.now();
+        if (now - lastLogToggleMs < 80)
+            return;
+        lastLogToggleMs = now;
+        if (activeTab === 0)
+            playbackLogExpanded = !playbackLogExpanded;
+        else if (activeTab === 1)
+            ripLogExpanded = !ripLogExpanded;
     }
 
     function triggerRefresh() {
@@ -586,8 +595,16 @@ Panel {
                     root.triggerRefresh();
                 else if (lower === "f" && (root.canRip || root.ripping))
                     root.triggerRipOrCancel();
-                else if (lower === "l" && root.activeTab === 0)
-                    root.playbackLogExpanded = !root.playbackLogExpanded;
+                else if (lower === "l" && (root.activeTab === 0 || root.activeTab === 1))
+                    root.toggleActiveLog();
+            }
+            Keys.onPressed: function(event) {
+                if (ripDirInput.activeFocus)
+                    return;
+                if (event.key === Qt.Key_L && (root.activeTab === 0 || root.activeTab === 1)) {
+                    root.toggleActiveLog();
+                    event.accepted = true;
+                }
             }
 
             Flickable {
@@ -1293,50 +1310,6 @@ Panel {
                             }
                         }
 
-                        // --- Collapsible Playback Log (toggleable with L or click) ---
-                        Column {
-                            visible: root.playbackLogExpanded
-                            width: parent.width
-                            spacing: Commons.Style.space(6)
-
-                            PanelSeparator {
-                                foreground: root.fg
-                            }
-
-                            PlainText {
-                                text: strings.t("playback.logTitle")
-                                color: root.muted
-                                font.family: Commons.Style.font.family
-                                font.pixelSize: Commons.Style.font.caption
-                                font.letterSpacing: 1.4
-                            }
-
-                            Rectangle {
-                                width: parent.width
-                                height: Math.min(Commons.Style.space(145), Math.max(Commons.Style.space(52), playbackLogContent.implicitHeight + Commons.Style.space(16)))
-                                radius: Commons.Style.space(7)
-                                color: Commons.Util.alpha(Commons.Color.foreground, 0.05)
-
-                                Flickable {
-                                    anchors.fill: parent
-                                    anchors.margins: Commons.Style.space(8)
-                                    contentWidth: width
-                                    contentHeight: playbackLogContent.implicitHeight
-                                    clip: true
-
-                                    PlainText {
-                                        id: playbackLogContent
-                                        width: parent.width
-                                        text: root.playbackLog.join("\n")
-                                        color: root.muted
-                                        font.family: Commons.Style.font.family
-                                        font.pixelSize: Commons.Style.font.caption
-                                        wrapMode: Text.WrapAnywhere
-                                    }
-                                }
-                            }
-                        }
-
                         // --- Track list (audio CD) ---
                         PanelSeparator {
                             visible: root.audio
@@ -1475,6 +1448,50 @@ Panel {
                                         root.command("track", row.index);
                                         if (!root.integratedAudioPlayer)
                                             root.close();
+                                    }
+                                }
+                            }
+                        }
+
+                        // --- Collapsible Playback Log (below tracklist, toggleable with L/l or click) ---
+                        Column {
+                            visible: root.playbackLogExpanded
+                            width: parent.width
+                            spacing: Commons.Style.space(6)
+
+                            PanelSeparator {
+                                foreground: root.fg
+                            }
+
+                            PlainText {
+                                text: strings.t("playback.logTitle")
+                                color: root.muted
+                                font.family: Commons.Style.font.family
+                                font.pixelSize: Commons.Style.font.caption
+                                font.letterSpacing: 1.4
+                            }
+
+                            Rectangle {
+                                width: parent.width
+                                height: Math.min(Commons.Style.space(145), Math.max(Commons.Style.space(52), playbackLogContent.implicitHeight + Commons.Style.space(16)))
+                                radius: Commons.Style.space(7)
+                                color: Commons.Util.alpha(Commons.Color.foreground, 0.05)
+
+                                Flickable {
+                                    anchors.fill: parent
+                                    anchors.margins: Commons.Style.space(8)
+                                    contentWidth: width
+                                    contentHeight: playbackLogContent.implicitHeight
+                                    clip: true
+
+                                    PlainText {
+                                        id: playbackLogContent
+                                        width: parent.width
+                                        text: root.playbackLog.join("\n")
+                                        color: root.muted
+                                        font.family: Commons.Style.font.family
+                                        font.pixelSize: Commons.Style.font.caption
+                                        wrapMode: Text.WrapAnywhere
                                     }
                                 }
                             }
@@ -1754,16 +1771,37 @@ Panel {
                             foreground: root.fg
                         }
 
-                        // --- ALWAYS-VISIBLE RIP LOG ---
-                        PlainText {
-                            text: strings.t("rip.logTitle")
-                            color: root.muted
-                            font.family: Commons.Style.font.family
-                            font.pixelSize: Commons.Style.font.caption
-                            font.letterSpacing: 1.4
+                        // --- RIP LOG (open by default on Rip tab, toggleable via L/l or click) ---
+                        Item {
+                            width: parent.width
+                            height: Commons.Style.space(16)
+
+                            PlainText {
+                                text: strings.t("rip.logTitle")
+                                color: root.muted
+                                font.family: Commons.Style.font.family
+                                font.pixelSize: Commons.Style.font.caption
+                                font.letterSpacing: 1.4
+                            }
+
+                            PlainText {
+                                anchors.right: parent.right
+                                text: strings.t("rip.log") + (root.ripLogExpanded ? " ▾" : " ▸")
+                                color: root.ripLogExpanded ? Commons.Color.accent : root.muted
+                                font.family: Commons.Style.font.family
+                                font.pixelSize: Commons.Style.font.caption
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    anchors.margins: -Commons.Style.space(4)
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.ripLogExpanded = !root.ripLogExpanded
+                                }
+                            }
                         }
 
                         Rectangle {
+                            visible: root.ripLogExpanded
                             width: parent.width
                             height: Commons.Style.space(184)
                             radius: Commons.Style.space(8)
@@ -1935,9 +1973,7 @@ Panel {
 
                                     delegate: SettingChip {
                                         required property var modelData
-                                        label: modelData.integrated
-                                            ? modelData.label + " (" + strings.t("settings.builtIn") + ")"
-                                            : modelData.label
+                                        label: modelData.label
                                         selected: root.audioPlayerId === modelData.id
                                         available: !!modelData.installed
                                         onClicked: {
@@ -2009,11 +2045,11 @@ Panel {
 
                                     delegate: SettingChip {
                                         required property var modelData
-                                        label: modelData.id === "auto" ? strings.t("settings.auto") : modelData.label
+                                        label: modelData.label
                                         selected: root.ripToolId === modelData.id
-                                        available: !!modelData.installed || modelData.id === "auto"
+                                        available: !!modelData.installed
                                         onClicked: {
-                                            if (modelData.installed || modelData.id === "auto")
+                                            if (modelData.installed)
                                                 root.updateConfig({ "ripTool": modelData.id });
                                             else
                                                 root.installHintPkg = modelData.id === "cdparanoia" ? "cdparanoia flac" : modelData.id;
@@ -2025,13 +2061,11 @@ Panel {
                             PlainText {
                                 width: parent.width
                                 text: {
-                                    if (root.ripToolId === "whipper")
-                                        return strings.t("settings.ripHintWhipper");
                                     if (root.ripToolId === "abcde")
                                         return strings.t("settings.ripHintAbcde");
                                     if (root.ripToolId === "cdparanoia")
                                         return strings.t("settings.ripHintFast");
-                                    return strings.t("settings.ripHintAuto");
+                                    return strings.t("settings.ripHintWhipper");
                                 }
                                 wrapMode: Text.Wrap
                                 color: root.muted

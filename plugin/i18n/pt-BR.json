@@ -112,7 +112,7 @@
   "footer.audio": "SPACE tocar · ← → faixas · ↑ ↓ vol · L log · R atualizar",
   "footer.video": "R atualizar · L log · 1-3 abas",
   "footer.idle": "R atualizar · L log · 1-3 abas",
-  "footer.rip": "F ripar/cancelar · R atualizar · 1-3 abas",
+  "footer.rip": "F ripar/cancelar · L log · R atualizar · 1-3 abas",
   "footer.settings": "1-3 abas · R atualizar",
   "footer.esc": "ESC fechar"
 }

@@ -40,7 +40,7 @@ function defaultDeckState() {
             selectedDrive: "",
             audioPlayer: "mpv",
             videoPlayer: "mpv",
-            ripTool: "auto",
+            ripTool: "whipper",
             ripDir: "",
             musicbrainz: true
         },
@@ -54,7 +54,6 @@ function defaultDeckState() {
             { id: "vlc", label: "VLC", binary: "vlc", installed: true }
         ],
         ripTools: [
-            { id: "auto", label: "Auto", installed: true },
             { id: "whipper", label: "whipper", installed: true },
             { id: "abcde", label: "abcde", installed: false },
             { id: "cdparanoia", label: "cdparanoia + flac", installed: true }
@@ -256,7 +255,6 @@ function previewDeckState(preset) {
         { id: "vlc", label: "VLC", binary: "vlc", installed: true }
     ];
     base.ripTools = [
-        { id: "auto", label: "Auto", installed: true },
         { id: "whipper", label: "whipper", installed: true },
         { id: "abcde", label: "abcde", installed: false },
         { id: "cdparanoia", label: "cdparanoia + flac", installed: true }

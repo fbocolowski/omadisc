@@ -103,7 +103,6 @@ VIDEO_PLAYERS = (
 VIDEO_PLAYER_MAP = {p["id"]: p for p in VIDEO_PLAYERS}
 
 RIP_TOOLS = (
-    {"id": "auto", "label": "Auto"},
     {"id": "whipper", "label": "whipper"},
     {"id": "abcde", "label": "abcde"},
     {"id": "cdparanoia", "label": "cdparanoia + flac"},
@@ -259,9 +258,9 @@ def load_config(default_musicbrainz: bool = True) -> dict:
     if video_player not in VIDEO_PLAYER_MAP:
         video_player = "mpv"
 
-    rip_tool = str(raw.get("ripTool") or "auto").strip().lower()
+    rip_tool = str(raw.get("ripTool") or "").strip().lower()
     if rip_tool not in RIP_TOOL_IDS:
-        rip_tool = "auto"
+        rip_tool = default_rip_tool()
 
     rip_dir = normalize_rip_dir(raw.get("ripDir", ""))
     musicbrainz = bool(raw.get("musicbrainz", default_musicbrainz))
@@ -294,7 +293,7 @@ def save_config(updates: dict, default_musicbrainz: bool = True) -> dict:
             raise ValueError("Unsupported video player.")
         clean["videoPlayer"] = val
     if "ripTool" in updates:
-        val = str(updates.get("ripTool") or "auto").strip().lower()
+        val = str(updates.get("ripTool") or "").strip().lower()
         if val not in RIP_TOOL_IDS:
             raise ValueError("Unsupported rip tool.")
         clean["ripTool"] = val
@@ -357,7 +356,6 @@ def detect_rip_tools() -> list:
     has_abcde = bool(shutil.which("abcde")) and cdpara and has_flac
     has_fast = cdpara and has_flac
     availability = {
-        "auto": has_whipper or has_abcde or has_fast,
         "whipper": has_whipper,
         "abcde": has_abcde,
         "cdparanoia": has_fast,
@@ -366,6 +364,17 @@ def detect_rip_tools() -> list:
         {"id": t["id"], "label": t["label"], "installed": availability[t["id"]]}
         for t in RIP_TOOLS
     ]
+
+
+def default_rip_tool() -> str:
+    """Default to whipper if installed, else abcde, else cdparanoia + flac, else whipper."""
+    if shutil.which("whipper"):
+        return "whipper"
+    if shutil.which("abcde"):
+        return "abcde"
+    if has_cdparanoia() and shutil.which("flac"):
+        return "cdparanoia"
+    return "whipper"
 
 
 def detect_folder_picker() -> str:
@@ -387,17 +396,11 @@ def resolve_video_player(requested: str = "mpv") -> str:
     return "mpv"
 
 
-def resolve_rip_tool(requested: str = "auto") -> str:
-    req = str(requested or "auto").strip().lower()
-    if req in ("whipper", "abcde", "cdparanoia"):
+def resolve_rip_tool(requested: str = "") -> str:
+    req = str(requested or "").strip().lower()
+    if req in RIP_TOOL_IDS:
         return req
-    if shutil.which("whipper"):
-        return "whipper"
-    if shutil.which("abcde"):
-        return "abcde"
-    if has_cdparanoia() and shutil.which("flac"):
-        return "cdparanoia"
-    return "whipper"
+    return default_rip_tool()
 
 
 def open_log_append():
@@ -659,7 +662,7 @@ def in_optical_group() -> bool:
     return current_username() in group.gr_mem
 
 
-def missing_tools(audio_player: str = "mpv", rip_tool: str = "auto") -> dict:
+def missing_tools(audio_player: str = "mpv", rip_tool: str = "") -> dict:
     """Report missing playback and rip tools separately so one never blocks the other."""
     play_missing = []
     player_spec = AUDIO_PLAYER_MAP.get(str(audio_player or "mpv").lower(), AUDIO_PLAYER_MAP["mpv"])
@@ -667,7 +670,7 @@ def missing_tools(audio_player: str = "mpv", rip_tool: str = "auto") -> dict:
         play_missing.append(player_spec["pkg"])
 
     rip_missing = []
-    tool = str(rip_tool or "auto").lower()
+    tool = resolve_rip_tool(rip_tool)
     cdpara = bool(has_cdparanoia())
     has_flac = bool(shutil.which("flac"))
     if tool == "whipper":
@@ -684,14 +687,7 @@ def missing_tools(audio_player: str = "mpv", rip_tool: str = "auto") -> dict:
             rip_missing.append("cdparanoia")
         if not has_flac:
             rip_missing.append("flac")
-    elif tool == "cdparanoia":
-        if not cdpara:
-            rip_missing.append("cdparanoia")
-        if not has_flac:
-            rip_missing.append("flac")
     else:
-        if not any(shutil.which(t) for t in RIP_BACKENDS) and not (cdpara and has_flac):
-            rip_missing.append("whipper")
         if not cdpara:
             rip_missing.append("cdparanoia")
         if not has_flac:
@@ -2143,9 +2139,9 @@ def cmd_rip(args) -> int:
         return EXIT_BUSY
 
     config = load_config()
-    requested_tool = (getattr(args, "tool", None) or config.get("ripTool") or "auto").strip().lower()
+    requested_tool = (getattr(args, "tool", None) or config.get("ripTool") or "").strip().lower()
     if requested_tool not in RIP_TOOL_IDS:
-        requested_tool = "auto"
+        requested_tool = default_rip_tool()
 
     state = {}
     if not fake_rip_enabled():
@@ -2755,7 +2751,7 @@ class Player:
         elif action == "rip":
             if rip_is_running():
                 raise ValueError("A rip job is already running.")
-            rip_tool = self.config.get("ripTool", "auto")
+            rip_tool = self.config.get("ripTool") or default_rip_tool()
             if not fake_rip_enabled():
                 missing = missing_tools(rip_tool=rip_tool)["rip"]
                 if missing:
@@ -2777,7 +2773,7 @@ class Player:
                 out_override = self.config["ripDir"]
             if out_override:
                 cmd += ["--out", out_override]
-            if rip_tool and rip_tool != "auto":
+            if rip_tool in RIP_TOOL_IDS:
                 cmd += ["--tool", rip_tool]
             subprocess.Popen(
                 cmd,
@@ -2966,7 +2962,7 @@ def watch(musicbrainz_enabled: bool = True) -> None:
                 snapshot["playerLog"] = player_log_lines()
                 snapshot["missing"] = missing_tools(
                     audio_player=player.config.get("audioPlayer", "mpv"),
-                    rip_tool=player.config.get("ripTool", "auto"),
+                    rip_tool=player.config.get("ripTool") or default_rip_tool(),
                 )
                 snapshot["needsOpticalGroup"] = bool(enriched["present"] and not enriched["writable"])
                 snapshot["musicbrainz"] = resolver.enabled

@@ -18,7 +18,7 @@ This project was directly inspired by two MIT-licensed Omarchy plugins and combi
 - **Video Disc Detection (`VIDEO_TS`, `BDMV`, `VCD`/`SVCD`)** — automatically detects movie DVDs, Blu-rays, and Video CDs (even before mounting via ISO9660 root inspection, or when mounted) and opens them directly with your selected video player (**`mpv`** by default, or **`VLC`** in Settings), plus browse the disc files.
 - **Multi-Drive Optical Selection** — lists all connected `/dev/sr*` drives in **Settings** (shown even when only one drive is connected) so you can choose a single active drive for playback, video, ripping, and ejection. Supports both tray and slot-loading drives (e.g., Apple SuperDrive).
 - **MusicBrainz & Cover Art** — computes the disc's MusicBrainz DiscID directly from the kernel TOC (no `libdiscid` required), fetches album title, artist, and track names from `musicbrainz.org`, and downloads front cover art from `coverartarchive.org` with local caching. Can be toggled in Settings.
-- **Configurable FLAC Ripping & Always-Visible Rip Log** — choose between **`Auto`**, **`whipper`** (AccurateRip bit-perfect), **`abcde`**, or **`cdparanoia + flac`** (fast direct extraction with MusicBrainz tags). Set your rip destination folder directly in **Settings** (defaults to `~/Music`); all rip engines organize output cleanly as `<folder>/<Artist>/<Album>/`. The **Rip** tab keeps the live rip log always visible (including real-time `\r` progress updates) alongside 2-click cancel confirmation and desktop notifications. Rip jobs run in their own process group and survive closing the popup or restarting `omarchy-shell`.
+- **Configurable FLAC Ripping & Live Rip Log** — choose between **`whipper`** (default when installed, AccurateRip bit-perfect), **`abcde`**, or **`cdparanoia + flac`** (fast direct extraction with MusicBrainz tags). Set your rip destination folder directly in **Settings** (defaults to `~/Music`); all rip engines organize output cleanly as `<folder>/<Artist>/<Album>/`. The **Rip** tab opens with the live rip log visible (and toggleable via `L`/`l` or click, with real-time `\r` progress updates) alongside 2-click cancel confirmation and desktop notifications. Rip jobs run in their own process group and survive closing the popup or restarting `omarchy-shell`.
 - **Configurable Bar Visibility** — show `always`, only when an optical `drive` is connected (default), or only when `media` is inserted.
 - **Live Translations** — ships English (`en`) and Brazilian Portuguese (`pt-BR`) catalogs via Omarchy's `Translations`.
 
@@ -60,8 +60,8 @@ Click the disc icon on the bar to open the popup. Use `1`, `2`, `3` (or click th
 | Previous / next track | `←` / `→` or skip buttons (`mpv` built-in mode) |
 | Seek | Click or drag the progress slider (`mpv` built-in mode) |
 | Volume | `↑` / `↓`, scroll over the bar icon, or scroll over the `%` indicator |
-| Toggle Playback log | `L` or `Log ▸` button (Playback tab) |
-| Rip to FLAC / Cancel rip | `F` or Rip / Cancel button (press twice to confirm cancel; Rip log is always visible on the Rip tab) |
+| Toggle Playback / Rip log | `L` / `l` or `Log ▸` button (Playback & Rip tabs) |
+| Rip to FLAC / Cancel rip | `F` or Rip / Cancel button (press twice to confirm cancel) |
 | Refresh drive & metadata | `R` or `󰑐` header button |
 | Eject / close tray | Eject / Close tray button (tray-only drives) |
 | Browse data / video disc files | Open files button |
@@ -74,9 +74,9 @@ Click the disc icon on the bar to open the popup. Use `1`, `2`, `3` (or click th
 | Setting | Default | Description |
 | --- | --- | --- |
 | **Optical drive** | Auto / connected drive | Select which connected `/dev/sr*` drive is active for playback, video, ripping, and eject (shown even with a single drive). |
-| **Audio CD player** | `mpv` (Built-in) | Choose integrated `mpv`, `VLC`, or `Strawberry`. |
+| **Audio CD player** | `mpv` | Choose integrated `mpv`, `VLC`, or `Strawberry`. |
 | **Video disc player** | `mpv` | Default player for DVD (`VIDEO_TS`), Blu-ray (`BDMV`), and VCD/SVCD discs (`mpv` or `VLC`). |
-| **Rip tool** | `Auto` | Choose `Auto`, `whipper` (AccurateRip), `abcde`, or `cdparanoia + flac` (fast direct mode). |
+| **Rip tool** | `whipper` (or installed fallback) | Choose `whipper` (AccurateRip), `abcde`, or `cdparanoia + flac` (fast direct mode). |
 | **Rip destination** | `~/Music` | Editable destination folder (tracks are always saved to `<folder>/<Artist>/<Album>/`). |
 | **MusicBrainz lookup** | `On` | Toggle album/track metadata (`musicbrainz.org`) and front cover art (`coverartarchive.org`) lookups. |
 
