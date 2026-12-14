@@ -12,6 +12,7 @@ import grp
 import hashlib
 import http.client
 import io
+import itertools
 import json
 import os
 from pathlib import Path
@@ -26,6 +27,7 @@ import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -724,10 +726,8 @@ def detect_video_dir(mountpoint: str) -> str:
     if not mountpoint:
         return ""
     try:
-        root = Path(mountpoint)
-        if not root.is_dir():
-            return ""
-        names = [entry.name for entry in list(root.iterdir())[:128]]
+        with os.scandir(mountpoint) as entries:
+            names = [entry.name for entry in itertools.islice(entries, 128)]
         return _classify_video_entries(names)
     except OSError:
         return ""
@@ -2027,6 +2027,24 @@ def sanitize_filename(name: str, fallback: str = "Unknown") -> str:
     return cleaned or fallback
 
 
+def allocate_unique_album_dir(out_root: Path, artist: str, album: str, max_attempts: int = 1000) -> Path:
+    """Atomically create a new <out_root>/<Artist>/<Album>[ (N)] folder without overwriting existing rips."""
+    artist_dir = out_root / sanitize_filename(artist, "Unknown Artist")
+    if artist_dir.is_symlink():
+        raise OSError(f"Refusing to rip through symlinked directory: {artist_dir}")
+    artist_dir.mkdir(parents=True, exist_ok=True)
+    album_base = sanitize_filename(album, "Unknown Album")
+    for attempt in range(1, max_attempts + 1):
+        name = album_base if attempt == 1 else f"{album_base} ({attempt})"
+        candidate = artist_dir / name
+        try:
+            candidate.mkdir(exist_ok=False)
+            return candidate
+        except FileExistsError:
+            continue
+    raise FileExistsError(f"Too many existing rip folders for {album_base}")
+
+
 def run_fast_rip(runner: RipRunner, device: str, out_root: Path, state: dict) -> tuple:
     """Fast rip using cdparanoia + flac with cached MusicBrainz tags when available."""
     cdpara_bin = has_cdparanoia()
@@ -2047,76 +2065,89 @@ def run_fast_rip(runner: RipRunner, device: str, out_root: Path, state: dict) ->
 
     album = str(enriched.get("title") or "Unknown Album")
     artist = str(enriched.get("artist") or "Unknown Artist")
-    album_dir = (
-        out_root
-        / sanitize_filename(artist, "Unknown Artist")
-        / sanitize_filename(album, "Unknown Album")
-    )
-    album_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        album_dir = allocate_unique_album_dir(out_root, artist, album)
+    except OSError as exc:
+        return 1, str(exc)
 
     total = len(audio_tracks)
-    for idx, track in enumerate(audio_tracks, start=1):
-        if runner.cancelled or runner.timed_out:
-            return 1, "Rip interrupted"
+    seen_names = set()
+    completed = False
+    try:
+        with tempfile.TemporaryDirectory(prefix=".omadisc-tmp-", dir=str(album_dir)) as tmp_dir:
+            tmp_root = Path(tmp_dir)
+            for idx, track in enumerate(audio_tracks, start=1):
+                if runner.cancelled or runner.timed_out:
+                    return 1, "Rip interrupted"
 
-        t_num = int(track.get("number") or idx)
-        t_title = str(track.get("title") or f"Track {t_num:02d}")
-        wav_path = album_dir / f".omadisc-track-{t_num:02d}.wav"
-        flac_name = f"{t_num:02d} - {sanitize_filename(t_title, f'Track {t_num:02d}')}.flac"
-        flac_path = album_dir / flac_name
+                t_num = int(track.get("number") or idx)
+                t_title = str(track.get("title") or f"Track {t_num:02d}")
+                wav_path = tmp_root / f"track-{idx:02d}.wav"
+                base_stem = f"{t_num:02d} - {sanitize_filename(t_title, f'Track {t_num:02d}')}"
+                flac_path = album_dir / f"{base_stem}.flac"
+                suffix = 2
+                while flac_path.name.lower() in seen_names or flac_path.exists():
+                    flac_path = album_dir / f"{base_stem} ({suffix}).flac"
+                    suffix += 1
+                seen_names.add(flac_path.name.lower())
 
-        overall_start = int(((idx - 1) / total) * 100)
-        update_job(
-            progress=overall_start,
-            track=idx,
-            trackTotal=total,
-            trackPhase="reading",
-            trackProgress=0,
-        )
-        code, tail = runner.run(
-            [cdpara_bin, "-d", device, str(t_num), str(wav_path)],
-            cwd=str(album_dir),
-        )
-        if code != 0 or runner.cancelled or runner.timed_out:
-            wav_path.unlink(missing_ok=True)
-            return code or 1, tail or f"cdparanoia failed on track {t_num}"
+                overall_start = int(((idx - 1) / total) * 100)
+                update_job(
+                    progress=overall_start,
+                    track=idx,
+                    trackTotal=total,
+                    trackPhase="reading",
+                    trackProgress=0,
+                )
+                code, tail = runner.run(
+                    [cdpara_bin, "-d", device, str(t_num), str(wav_path)],
+                    cwd=str(album_dir),
+                )
+                if code != 0 or runner.cancelled or runner.timed_out:
+                    wav_path.unlink(missing_ok=True)
+                    return code or 1, tail or f"cdparanoia failed on track {t_num}"
 
-        overall_mid = int((((idx - 1) + 0.5) / total) * 100)
-        update_job(
-            progress=overall_mid,
-            track=idx,
-            trackTotal=total,
-            trackPhase="verifying",
-            trackProgress=50,
-        )
-        t_artist = str(track.get("artist") or artist or "")
-        flac_cmd = [
-            "flac", "--best", "--silent", "-f",
-            f"-T=TITLE={t_title}",
-            f"-T=ALBUM={album}",
-            f"-T=TRACKNUMBER={t_num:02d}",
-            f"-T=TRACKTOTAL={total:02d}",
-        ]
-        if t_artist:
-            flac_cmd.append(f"-T=ARTIST={t_artist}")
-        if artist:
-            flac_cmd.append(f"-T=ALBUMARTIST={artist}")
-        flac_cmd += ["-o", str(flac_path), str(wav_path)]
-        code, tail = runner.run(flac_cmd, cwd=str(album_dir))
-        wav_path.unlink(missing_ok=True)
-        if code != 0 or runner.cancelled or runner.timed_out:
-            return code or 1, tail or f"flac failed on track {t_num}"
+                overall_mid = int((((idx - 1) + 0.5) / total) * 100)
+                update_job(
+                    progress=overall_mid,
+                    track=idx,
+                    trackTotal=total,
+                    trackPhase="verifying",
+                    trackProgress=50,
+                )
+                t_artist = str(track.get("artist") or artist or "")
+                flac_cmd = [
+                    "flac", "--best", "--silent",
+                    f"-T=TITLE={t_title}",
+                    f"-T=ALBUM={album}",
+                    f"-T=TRACKNUMBER={t_num:02d}",
+                    f"-T=TRACKTOTAL={total:02d}",
+                ]
+                if t_artist:
+                    flac_cmd.append(f"-T=ARTIST={t_artist}")
+                if artist:
+                    flac_cmd.append(f"-T=ALBUMARTIST={artist}")
+                flac_cmd += ["-o", str(flac_path), str(wav_path)]
+                code, tail = runner.run(flac_cmd, cwd=str(album_dir))
+                wav_path.unlink(missing_ok=True)
+                if code != 0 or runner.cancelled or runner.timed_out:
+                    return code or 1, tail or f"flac failed on track {t_num}"
 
-        overall_done = int((idx / total) * 100)
-        update_job(
-            progress=overall_done,
-            track=idx,
-            trackTotal=total,
-            trackPhase="verifying",
-            trackProgress=100,
-        )
-
-    return 0, str(album_dir)
+                overall_done = int((idx / total) * 100)
+                update_job(
+                    progress=overall_done,
+                    track=idx,
+                    trackTotal=total,
+                    trackPhase="verifying",
+                    trackProgress=100,
+                )
+        completed = True
+        return 0, str(album_dir)
+    finally:
+        # Clean up album_dir only on incomplete rips where nothing was written.
+        if not completed:
+            with contextlib.suppress(OSError):
+                album_dir.rmdir()
 
 
 def write_abcde_config(out_root: Path) -> Path:

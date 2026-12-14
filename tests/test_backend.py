@@ -1042,6 +1042,102 @@ class DiscBackendTests(unittest.TestCase):
             self.assertEqual(Path(out_dir), base / "Music" / "Daft Punk" / "Discovery")
             self.assertTrue(Path(out_dir).is_dir())
 
+    def test_detect_video_dir_bounds_enumeration_during_scan(self):
+        class FakeEntry:
+            def __init__(self, name):
+                self.name = name
+
+        class CountingScandir:
+            def __init__(self, total_entries):
+                self.total_entries = total_entries
+                self.yielded = 0
+                self.closed = False
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                self.closed = True
+                return False
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                if self.yielded >= self.total_entries:
+                    raise StopIteration
+                idx = self.yielded
+                self.yielded += 1
+                if self.yielded > 128:
+                    raise AssertionError("detect_video_dir enumerated beyond 128 entries")
+                return FakeEntry("VIDEO_TS" if idx == 200 else f"file-{idx:05d}")
+
+        scanner = CountingScandir(5000)
+        with patch.object(backend.os, "scandir", return_value=scanner):
+            fmt = backend.detect_video_dir("/mnt/huge-disc")
+        self.assertEqual(fmt, "")
+        self.assertEqual(scanner.yielded, 128)
+        self.assertTrue(scanner.closed)
+
+    def test_fast_rip_does_not_overwrite_existing_flacs_or_pass_force(self):
+        with tempfile.TemporaryDirectory(prefix="omadisc-no-clobber-") as directory:
+            out_root = Path(directory) / "Music"
+            existing_dir = out_root / "Daft Punk" / "Discovery"
+            existing_dir.mkdir(parents=True)
+            sentinel = existing_dir / "01 - One More Time.flac"
+            sentinel.write_bytes(b"existing-flac-bytes")
+
+            class FakeRunner:
+                cancelled = False
+                timed_out = False
+
+                def __init__(self):
+                    self.flac_cmds = []
+
+                def run(self, cmd, cwd):
+                    if cmd[0] == "flac":
+                        self.flac_cmds.append(cmd)
+                        out_idx = cmd.index("-o") + 1
+                        Path(cmd[out_idx]).write_bytes(b"new-flac-bytes")
+                    return 0, ""
+
+            runner = FakeRunner()
+            state = {
+                "title": "Discovery",
+                "artist": "Daft Punk",
+                "tracks": [{"number": 1, "title": "One More Time", "audio": True}],
+            }
+            colliding_state = {
+                "title": "Discovery?",
+                "artist": "Daft Punk",
+                "tracks": [
+                    {"number": 1, "title": "Intro:A", "audio": True},
+                    {"number": 1, "title": "Intro/A", "audio": True},
+                ],
+            }
+            with (
+                patch.object(backend, "has_cdparanoia", return_value="cdparanoia"),
+                patch.object(backend.shutil, "which", return_value="/usr/bin/flac"),
+                patch.object(backend, "update_job"),
+            ):
+                code1, dir1 = backend.run_fast_rip(runner, "/dev/sr0", out_root, state)
+                code2, dir2 = backend.run_fast_rip(runner, "/dev/sr0", out_root, colliding_state)
+
+            self.assertEqual(code1, 0)
+            self.assertEqual(Path(dir1), out_root / "Daft Punk" / "Discovery (2)")
+            self.assertEqual(sentinel.read_bytes(), b"existing-flac-bytes")
+            self.assertTrue((Path(dir1) / "01 - One More Time.flac").is_file())
+
+            self.assertEqual(code2, 0)
+            self.assertEqual(Path(dir2), out_root / "Daft Punk" / "Discovery (3)")
+            self.assertTrue((Path(dir2) / "01 - Intro_A.flac").is_file())
+            self.assertTrue((Path(dir2) / "01 - Intro_A (2).flac").is_file())
+
+            self.assertTrue(runner.flac_cmds)
+            for cmd in runner.flac_cmds:
+                self.assertNotIn("-f", cmd)
+                self.assertNotIn("--force", cmd)
+
     def test_i18n_catalog_parity(self):
         i18n_dir = BACKEND_PATH.parent / "i18n"
         en = backend.json.loads((i18n_dir / "en.json").read_text(encoding="utf-8"))
